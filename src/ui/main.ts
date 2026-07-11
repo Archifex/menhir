@@ -1,13 +1,600 @@
-import { CHARACTERS, ENGINE_VERSION } from '../engine';
+import './styles.css';
+import {
+  CHARACTERS,
+  DEFAULT_CONFIG,
+  menhirSpots,
+} from '../engine';
+import type {
+  GameConfig,
+  PlayerKind,
+  Pos,
+  ProgramAction,
+  RelativeDirection,
+  Seat,
+  TraceEvent,
+} from '../engine';
+import { GameController } from './controller';
+import type { UiTask } from './controller';
+import { VisualBoard, charAbility, charGlyph, charName } from './visualBoard';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 
-app.innerHTML = `
-  <main style="font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem;">
-    <h1>Menhir</h1>
-    <p>Engine v${ENGINE_VERSION} — under construction. Roster loaded: ${CHARACTERS.length} characters.</p>
-    <ul>
-      ${CHARACTERS.map((c) => `<li><strong>${c.name}</strong> — ${c.abilityName}: ${c.effect}</li>`).join('')}
-    </ul>
-  </main>
-`;
+const SEAT_NAMES = ['Red (bottom)', 'Blue (left)', 'Green (top)', 'Gold (right)'];
+const DIR_GLYPH: Record<string, string> = { forward: '↑', left: '←', right: '→' };
+
+let ctl: GameController | null = null;
+let vb: VisualBoard | null = null;
+let speed = 1; // 1 = normal, 3 = fast-forward multiplier
+let paused = false;
+let timerDeadline: number | null = null;
+
+// ----------------------------------------------------------- utilities ----
+
+function el(html: string): HTMLElement {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild as HTMLElement;
+}
+
+function toast(msg: string, ms = 2600): void {
+  document.querySelector('.toast')?.remove();
+  const t = el(`<div class="toast">${msg}</div>`);
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), ms);
+}
+
+function actionGlyph(a: ProgramAction): string {
+  if (a.kind === 'pass') return '⏳';
+  if (a.kind === 'move') return DIR_GLYPH[a.dir]!;
+  return a.dir ? `✦${DIR_GLYPH[a.dir]}` : '✦';
+}
+
+// --------------------------------------------------------------- board ----
+
+interface BoardOpts {
+  options?: Pos[];
+  onOption?: (p: Pos) => void;
+  actingCharId?: string;
+  hitCharId?: string;
+  spotSeat?: Seat; // show this seat's free spawn spots
+}
+
+function renderBoard(opts: BoardOpts = {}): HTMLElement {
+  const state = ctl!.state;
+  const size = state.config.boardSize;
+  const board = el('<div class="board"></div>');
+  const wallsAt = (x: number, y: number): string => {
+    let cls = '';
+    for (const w of vb!.walls) {
+      const sides: [Pos, Pos, string][] = [
+        [w.pos, w.side, sideClass(w.side)],
+        [{ x: w.pos.x + w.side.x, y: w.pos.y + w.side.y }, { x: -w.side.x, y: -w.side.y }, sideClass({ x: -w.side.x, y: -w.side.y })],
+      ];
+      for (const [cell, , c] of sides) {
+        if (cell.x === x && cell.y === y) cls += ` ${c}`;
+      }
+    }
+    return cls;
+  };
+  const sideClass = (v: Pos): string =>
+    v.y === -1 ? 'wall-n' : v.y === 1 ? 'wall-s' : v.x === 1 ? 'wall-e' : 'wall-w';
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const p = { x, y };
+      let cls = 'tile';
+      if (state.portals.some((q) => q.x === x && q.y === y)) cls += ' portal';
+      if (opts.spotSeat !== undefined) {
+        const spots = menhirSpots(opts.spotSeat, size);
+        const usedIdx = state.characters
+          .filter((c) => c.seat === opts.spotSeat)
+          .map((c) => c.spawnSpotIndex);
+        if (spots.some((s, i) => s.x === x && s.y === y && !usedIdx.includes(i))) cls += ' spot';
+      }
+      for (const e of vb!.entities) {
+        if (e.pos.x === x && e.pos.y === y) cls += ` ${e.type}`;
+      }
+      cls += wallsAt(x, y);
+      const isOption = opts.options?.some((o) => o.x === x && o.y === y);
+      if (isOption) cls += ' option';
+      const tile = el(`<div class="${cls}" data-x="${x}" data-y="${y}"></div>`);
+      if (isOption && opts.onOption) {
+        tile.addEventListener('click', () => opts.onOption!(p));
+      }
+      board.appendChild(tile);
+    }
+  }
+  for (const c of vb!.chars.values()) {
+    if (!c.alive || !c.revealed) continue;
+    const tile = board.querySelector(`[data-x="${c.pos.x}"][data-y="${c.pos.y}"]`);
+    if (!tile) continue;
+    let cls = `token seat${c.seat}`;
+    if (opts.actingCharId === c.id) cls += ' acting';
+    if (opts.hitCharId === c.id) cls += ' hit';
+    const tok = el(`<div class="${cls}" title="${charName(c.charId)} — ${charAbility(c.charId)}">${charGlyph(c.charId)}</div>`);
+    tok.addEventListener('click', () =>
+      toast(`<strong>${charName(c.charId)}</strong> (${SEAT_NAMES[c.seat]}) — ${charAbility(c.charId)}`, 4000),
+    );
+    tile.appendChild(tok);
+  }
+  return board;
+}
+
+// ------------------------------------------------------------ timeline ----
+
+function renderTimeline(seat: Seat, currentRound: number): HTMLElement {
+  const wrap = el('<div class="timeline"><h2>Your timeline</h2></div>');
+  const state = ctl!.state;
+  for (let r = 1; r <= state.config.rounds; r++) {
+    const c = state.characters.find((x) => x.seat === seat && x.deployedRound === r);
+    const cls = r === currentRound ? 'tl-round current' : 'tl-round';
+    if (!c || c.program.length === 0) {
+      wrap.appendChild(el(`<div class="${cls}"><h4>R${r} — ${c ? charName(c.charId) : '?'}</h4></div>`));
+      continue;
+    }
+    const acts = c.program
+      .map((a, i) => `<div class="tl-a" data-ci="${c.id}:${i}">${actionGlyph(a)}</div>`)
+      .join('');
+    wrap.appendChild(
+      el(`<div class="${cls}"><h4>R${r} — ${charName(c.charId)} 🔒</h4><div class="tl-actions">${acts}</div></div>`),
+    );
+  }
+  wrap.appendChild(el('<div class="note">Only YOUR history. Opponents’ programs stay hidden.</div>'));
+  return wrap;
+}
+
+// --------------------------------------------------------------- setup ----
+
+function setupScreen(): void {
+  app.innerHTML = '';
+  app.appendChild(el('<h1>MENHIR</h1>'));
+  const panel = el('<div class="panel" style="max-width:520px"></div>');
+  panel.appendChild(el('<h2>New game</h2>'));
+  const grid = el('<div class="setup-grid"></div>');
+
+  const seatSelects: HTMLSelectElement[] = [];
+  for (let s = 0; s < 4; s++) {
+    grid.appendChild(el(`<label>${SEAT_NAMES[s]}</label>`));
+    const sel = el(
+      `<select>${s === 0 ? '<option value="human" selected>Human</option><option value="ai">AI (random)</option>' : '<option value="ai" selected>AI (random)</option><option value="human">Human</option>'}</select>`,
+    ) as HTMLSelectElement;
+    seatSelects.push(sel);
+    grid.appendChild(sel);
+  }
+
+  const mk = (label: string, options: [string, string][]): HTMLSelectElement => {
+    grid.appendChild(el(`<label>${label}</label>`));
+    const sel = el(
+      `<select>${options.map(([v, t], i) => `<option value="${v}"${i === 0 ? ' selected' : ''}>${t}</option>`).join('')}</select>`,
+    ) as HTMLSelectElement;
+    grid.appendChild(sel);
+    return sel;
+  };
+  const damage = mk('Damage', [['one-hit-kill', 'One-hit kill'], ['return-to-start', 'Return to start']]);
+  const cap = mk('Ability cap', [['limited', 'Limited (max 4 of 8)'], ['unlimited', 'Unlimited']]);
+  const portals = mk('Portals', [['single-center', '1 (center)'], ['three-semi-random', '3 (semi-random)']]);
+  const timer = mk('Timer', [['human-triggered', 'Arms on human lock-in'], ['off', 'Off'], ['always', 'Always']]);
+
+  panel.appendChild(grid);
+  const start = el('<button class="primary">Start game ▸</button>');
+  start.addEventListener('click', () => {
+    const config: GameConfig = {
+      ...DEFAULT_CONFIG,
+      damageModel: damage.value as GameConfig['damageModel'],
+      abilityCap: cap.value as GameConfig['abilityCap'],
+      portalLayout: portals.value as GameConfig['portalLayout'],
+      timerMode: timer.value as GameConfig['timerMode'],
+    };
+    const kinds = seatSelects.map((s) => s.value as PlayerKind) as [PlayerKind, PlayerKind, PlayerKind, PlayerKind];
+    if (!kinds.includes('human')) {
+      toast('At least one seat must be human — this is your playtest, after all.');
+      return;
+    }
+    ctl = new GameController(config, Math.floor(Math.random() * 2 ** 31), kinds);
+    vb = new VisualBoard(ctl.state);
+    if (import.meta.env.DEV) (window as unknown as { __menhir: unknown }).__menhir = { ctl, vb };
+    tick();
+  });
+  panel.appendChild(start);
+  panel.appendChild(
+    el('<p class="note">Menhir: program 8 actions per round; every round ALL your characters rewind and replay their locked programs — the new character changes history. Most portals held at the end of round 4 wins.</p>'),
+  );
+  app.appendChild(panel);
+}
+
+// ----------------------------------------------------------- main flow ----
+
+function humanCount(): number {
+  return ctl!.kinds.filter((k) => k === 'human').length;
+}
+
+async function tick(): Promise<void> {
+  // Animate any un-shown resolution first, then route the next human task.
+  if (vb!.hasPendingEvents()) {
+    await playbackScreen();
+  }
+  const task: UiTask = ctl!.nextTask();
+  if (vb!.hasPendingEvents()) {
+    // AI decisions may have extended the trace while we asked.
+    return tick();
+  }
+  switch (task.type) {
+    case 'deploy':
+      await privacyGate(task.seat);
+      deployScreen(task.seat, task.round);
+      return;
+    case 'program':
+      await privacyGate(task.seat);
+      programScreen(task.seat, task.round);
+      return;
+    case 'decision':
+      decisionScreen();
+      return;
+    case 'finished':
+      scoringScreen();
+      return;
+  }
+}
+
+function privacyGate(seat: Seat): Promise<void> {
+  if (humanCount() < 2) return Promise.resolve();
+  return new Promise((resolve) => {
+    const overlay = el(
+      `<div class="privacy"><h1>Pass to ${SEAT_NAMES[seat]}</h1><p class="note">Programs are secret — no peeking.</p><button class="primary">I'm ${SEAT_NAMES[seat]} — show my screen</button></div>`,
+    );
+    overlay.querySelector('button')!.addEventListener('click', () => {
+      overlay.remove();
+      resolve();
+    });
+    document.body.appendChild(overlay);
+  });
+}
+
+// -------------------------------------------------------------- deploy ----
+
+function deployScreen(seat: Seat, round: number): void {
+  const state = ctl!.state;
+  const player = state.players[seat]!;
+  let selChar: string | null = null;
+  let selSpot: number | null = null;
+
+  const render = (): void => {
+    app.innerHTML = '';
+    app.appendChild(el(`<h1>MENHIR — Round ${round} of ${state.config.rounds}</h1>`));
+    const layout = el('<div class="layout"></div>');
+    const left = el('<div></div>');
+
+    const spots = menhirSpots(seat, state.config.boardSize);
+    const usedIdx = state.characters.filter((c) => c.seat === seat).map((c) => c.spawnSpotIndex);
+    const freeSpots = spots.map((p, i) => ({ p, i })).filter(({ i }) => !usedIdx.includes(i));
+
+    left.appendChild(
+      renderBoard({
+        spotSeat: seat,
+        options: selChar ? freeSpots.map(({ p }) => p) : [],
+        onOption: (p) => {
+          selSpot = freeSpots.find(({ p: q }) => q.x === p.x && q.y === p.y)!.i;
+          render();
+        },
+      }),
+    );
+    if (selSpot !== null) {
+      const sp = spots[selSpot]!;
+      left.appendChild(el(`<p class="note">Deploying on (${sp.x}, ${sp.y}) — dashed squares are your free menhir spots.</p>`));
+    }
+    layout.appendChild(left);
+
+    const panel = el(`<div class="panel" style="flex:1;min-width:300px"><h2>${SEAT_NAMES[seat]}: choose your round-${round} character</h2></div>`);
+    const cards = el('<div class="hand-cards"></div>');
+    for (const id of player.hand) {
+      const used = player.used.includes(id);
+      const cls = `card${used ? ' used' : ''}${selChar === id ? ' selected' : ''}`;
+      const card = el(
+        `<div class="${cls}"><div class="glyph">${charGlyph(id)}</div><div class="nm">${charName(id)}</div><div class="ab">${charAbility(id)}</div></div>`,
+      );
+      if (!used) {
+        card.addEventListener('click', () => {
+          selChar = id;
+          render();
+        });
+      }
+      cards.appendChild(card);
+    }
+    panel.appendChild(cards);
+    panel.appendChild(el('<p class="note">Then tap one of your dashed spawn spots on the board. Spots are exclusive — one per character, forever.</p>'));
+    const btn = el('<button class="primary">Deploy ▸</button>') as HTMLButtonElement;
+    btn.disabled = selChar === null || selSpot === null;
+    btn.addEventListener('click', () => {
+      ctl!.deploy(seat, round, selChar!, selSpot!);
+      tick();
+    });
+    panel.appendChild(btn);
+    layout.appendChild(panel);
+    app.appendChild(layout);
+  };
+  render();
+}
+
+// ------------------------------------------------------------- program ----
+
+function programScreen(seat: Seat, round: number): void {
+  const state = ctl!.state;
+  const config = state.config;
+  const instance = state.characters.find((c) => c.seat === seat && c.deployedRound === round)!;
+  const def = CHARACTERS.find((c) => c.id === instance.charId)!;
+  const actions: ProgramAction[] = [];
+  let timerHandle: number | undefined;
+
+  // Timer arming: 'always' arms now; 'human-triggered' arms once any OTHER
+  // human has locked (AI lock-ins never arm it).
+  const armIfNeeded = (): void => {
+    if (config.timerMode === 'off' || timerDeadline !== null) return;
+    const anyHumanLocked = state.players.some(
+      (p) => ctl!.isHuman(p.seat) && p.lockedRound >= round && p.seat !== seat,
+    );
+    if (config.timerMode === 'always' || anyHumanLocked) {
+      timerDeadline = Date.now() + config.timerSeconds * 1000;
+    }
+  };
+  armIfNeeded();
+
+  const lockNow = (): void => {
+    if (timerHandle) window.clearInterval(timerHandle);
+    while (actions.length < config.actionsPerRound) actions.push({ kind: 'pass' });
+    timerDeadline = null;
+    ctl!.lock(seat, round, actions);
+    tick();
+  };
+
+  const render = (): void => {
+    app.innerHTML = '';
+    app.appendChild(el(`<h1>MENHIR — Round ${round}: program your ${charName(instance.charId)}</h1>`));
+    const layout = el('<div class="layout"></div>');
+    layout.appendChild(el('<div></div>')).appendChild(renderBoard());
+
+    const panel = el('<div class="panel" style="flex:1;min-width:340px"></div>');
+    panel.appendChild(
+      el(`<div class="ability-caption">ⓘ <strong>${def.abilityName}</strong> — ${def.effect}</div>`),
+    );
+
+    // Roster strip: your other characters' abilities, one glance away.
+    const strip = el('<div class="roster-strip"></div>');
+    for (const id of state.players[seat]!.hand) {
+      if (id === instance.charId) continue;
+      const used = state.players[seat]!.used.includes(id) && id !== instance.charId;
+      strip.appendChild(
+        el(`<span class="roster-chip${used ? ' used' : ''}" title="${charAbility(id)}">${charName(id)}: ${CHARACTERS.find((c) => c.id === id)!.abilityName}</span>`),
+      );
+    }
+    panel.appendChild(strip);
+
+    // Slots
+    const slots = el('<div class="slots"></div>');
+    for (let i = 0; i < config.actionsPerRound; i++) {
+      const a = actions[i];
+      const s = el(`<div class="slot${a ? ' filled' : ''}">${a ? actionGlyph(a) : i + 1}</div>`);
+      s.addEventListener('click', () => {
+        if (i < actions.length) {
+          actions.splice(i, 1);
+          render();
+        }
+      });
+      slots.appendChild(s);
+    }
+    panel.appendChild(slots);
+    panel.appendChild(el('<p class="note">Tap the palette to fill the next slot; tap a filled slot to remove it.</p>'));
+
+    // Palette
+    const specials = actions.filter((a) => a.kind === 'special').length;
+    const capReached = config.abilityCap === 'limited' && specials >= config.abilityCapMax;
+    const capLabel = config.abilityCap === 'limited' ? `${config.abilityCapMax - specials} left` : '∞';
+    const palette = el('<div class="palette"></div>');
+    const addBtn = (label: string, sub: string, action: ProgramAction, disabled = false): void => {
+      const b = el(`<button class="pal"${disabled ? ' disabled' : ''}>${label}<small>${sub}</small></button>`) as HTMLButtonElement;
+      b.disabled = disabled || actions.length >= config.actionsPerRound;
+      b.addEventListener('click', () => {
+        actions.push(action);
+        render();
+      });
+      palette.appendChild(b);
+    };
+    (['forward', 'left', 'right'] as RelativeDirection[]).forEach((d) =>
+      addBtn(DIR_GLYPH[d]!, `move ${d}`, { kind: 'move', dir: d }),
+    );
+    if (def.direction === 'programmed') {
+      (['forward', 'left', 'right'] as RelativeDirection[]).forEach((d) =>
+        addBtn(`✦${DIR_GLYPH[d]}`, `${def.abilityName} ${d} (${capLabel})`, { kind: 'special', dir: d }, capReached),
+      );
+    } else {
+      addBtn('✦', `${def.abilityName} (${capLabel})`, { kind: 'special', dir: null }, capReached);
+    }
+    addBtn('⏳', 'pass', { kind: 'pass' });
+    panel.appendChild(palette);
+
+    // Lock status row
+    const lockRow = el('<div class="lock-row"></div>');
+    ctl!.lockStatus(round).forEach((locked, i) => {
+      lockRow.appendChild(
+        el(`<span class="lock-chip${locked ? ' locked' : ''}">${SEAT_NAMES[i]}${ctl!.isHuman(i as Seat) ? '' : ' 🤖'}: ${locked ? '🔒 locked' : 'programming…'}</span>`),
+      );
+    });
+    panel.appendChild(lockRow);
+
+    // Timer
+    if (timerDeadline !== null) {
+      const remaining = Math.max(0, timerDeadline - Date.now());
+      const pct = (remaining / (config.timerSeconds * 1000)) * 100;
+      panel.appendChild(el(`<div class="timerbar"><div style="width:${pct}%"></div></div>`));
+      panel.appendChild(el(`<p class="note">⏱ ${(remaining / 1000).toFixed(0)}s — at zero, empty slots become passes and your program locks.</p>`));
+    }
+
+    const lockBtn = el(`<button class="primary">LOCK IN ${actions.length < config.actionsPerRound ? `(${config.actionsPerRound - actions.length} empty slots become passes)` : '▸'}</button>`);
+    lockBtn.addEventListener('click', lockNow);
+    panel.appendChild(lockBtn);
+
+    layout.appendChild(panel);
+    layout.appendChild(renderTimeline(seat, round));
+    app.appendChild(layout);
+  };
+
+  if (config.timerMode !== 'off') {
+    timerHandle = window.setInterval(() => {
+      armIfNeeded();
+      if (timerDeadline !== null && Date.now() >= timerDeadline) {
+        toast('⏱ Time! Remaining slots pass.');
+        lockNow();
+      } else if (timerDeadline !== null) {
+        render();
+      }
+    }, 1000);
+  }
+  render();
+}
+
+// ------------------------------------------------------------ playback ----
+
+function bannerText(e: TraceEvent, diverged: boolean): string {
+  const state = ctl!.state;
+  const c = e.characterId ? state.characters.find((x) => x.id === e.characterId) : undefined;
+  const who = c ? `${charName(c.charId)} (${SEAT_NAMES[c.seat]})` : '';
+  const at = `R${e.round}·step ${e.step}`;
+  const mark = diverged && e.round > 1 ? ' — ⚡ history changed!' : '';
+  switch (e.kind) {
+    case 'round-start': return `⟲ Round ${e.round}: everyone rewinds — history replays with a new traveler…`;
+    case 'moved': return `${at} — ${who} ${e.detail === 'forced' ? 'is moved' : 'moves'}${mark}`;
+    case 'blocked': return `${at} — ${who} is blocked${mark}`;
+    case 'passed': return `${at} — ${who} waits`;
+    case 'stun-pause': return `${at} — ${who} is stunned and loses a beat${mark}`;
+    case 'special': return `${at} — ${who}: ${e.detail}${mark}`;
+    case 'fizzled': return `${at} — ${who}: ${e.detail} (fizzles)${mark}`;
+    case 'killed': return `${at} — 💀 ${who} falls (${e.detail})${mark}`;
+    case 'returned-to-start': return `${at} — ${who} is knocked back to their menhir (${e.detail})${mark}`;
+    case 'damaged': return `${at} — ${who} shrugs it off (${e.detail})`;
+    case 'entity-expired': return `${at} — the ${e.detail} fades`;
+    case 'round-end': return `Round ${e.round} complete.`;
+    case 'game-end': return `🏁 ${e.detail}`;
+  }
+}
+
+function playbackScreen(): Promise<void> {
+  return new Promise((resolve) => {
+    paused = false;
+    const container = el('<div></div>');
+    const banner = el('<div class="pb-banner">▶ Resolution…</div>');
+    const boardWrap = el('<div></div>');
+    const controls = el('<div class="pb-controls"></div>');
+    const pauseBtn = el('<button>⏸ pause</button>');
+    const speedBtn = el('<button>▸▸ speed</button>');
+    pauseBtn.addEventListener('click', () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? '▶ resume' : '⏸ pause';
+    });
+    speedBtn.addEventListener('click', () => {
+      speed = speed === 1 ? 3 : 1;
+      speedBtn.textContent = speed === 1 ? '▸▸ speed' : '▸ normal';
+    });
+    controls.append(pauseBtn, speedBtn);
+
+    app.innerHTML = '';
+    app.appendChild(el('<h1>MENHIR — resolution</h1>'));
+    container.append(banner, controls, boardWrap);
+    app.appendChild(container);
+
+    const drawBoard = (opts = {}): void => {
+      boardWrap.innerHTML = '';
+      boardWrap.appendChild(renderBoard(opts));
+    };
+    drawBoard();
+
+    const stepOnce = (): void => {
+      if (paused) {
+        window.setTimeout(stepOnce, 150);
+        return;
+      }
+      const next = vb!.step();
+      if (!next) {
+        resolve();
+        return;
+      }
+      const { event, pace } = next;
+      const diverged = pace === 'slow' && event.round > 1;
+      banner.textContent = bannerText(event, diverged);
+      banner.className = `pb-banner${diverged ? ' divergence' : ''}`;
+      drawBoard({
+        actingCharId: event.characterId,
+        hitCharId: event.kind === 'killed' || event.kind === 'returned-to-start' ? event.characterId : undefined,
+      });
+      const ms = pace === 'instant' ? 350 : pace === 'fast' ? 100 : 700;
+      window.setTimeout(stepOnce, ms / speed);
+    };
+    stepOnce();
+  });
+}
+
+function decisionScreen(): void {
+  const pending = ctl!.state.pending!;
+  const c = ctl!.state.characters.find((x) => x.id === pending.characterId)!;
+  app.innerHTML = '';
+  app.appendChild(el('<h1>MENHIR — your move echoes through time</h1>'));
+  app.appendChild(
+    el(`<div class="pb-banner divergence">⚡ ${charName(c.charId)} (${SEAT_NAMES[pending.seat]}): ${pending.prompt} — tap a highlighted square</div>`),
+  );
+  const wrap = el('<div></div>');
+  wrap.appendChild(
+    renderBoard({
+      actingCharId: pending.characterId,
+      options: pending.options,
+      onOption: (p) => {
+        ctl!.decide(p);
+        tick();
+      },
+    }),
+  );
+  app.appendChild(wrap);
+}
+
+// ------------------------------------------------------------- scoring ----
+
+function scoringScreen(): void {
+  const state = ctl!.state;
+  const scores = state.scores!;
+  app.innerHTML = '';
+  app.appendChild(el('<h1>MENHIR — game over</h1>'));
+  const panel = el('<div class="panel" style="max-width:560px"></div>');
+  panel.appendChild(
+    el(scores.draw
+      ? '<h2>Draw — nobody holds the portals. Play again!</h2>'
+      : `<h2>🏆 ${SEAT_NAMES[scores.winners[0]!]} wins!</h2>`),
+  );
+  panel.appendChild(
+    el(`<p>Portals held: ${scores.portalsBySeat.map((n, i) => `${SEAT_NAMES[i]}: ${n}`).join(' · ')}</p>`),
+  );
+  const wrap = el('<div></div>');
+  wrap.appendChild(renderBoard());
+  panel.appendChild(wrap);
+
+  const row = el('<div class="pb-controls"></div>');
+  const dl = el('<button>⬇ Download game log</button>');
+  dl.addEventListener('click', () => {
+    const log = ctl!.exportLog();
+    const blob = new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `menhir-${log.seed}.json`;
+    a.click();
+  });
+  const cp = el('<button>📋 Copy log to clipboard</button>');
+  cp.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(JSON.stringify(ctl!.exportLog()));
+    toast('Game log copied — paste it to Travis!');
+  });
+  const again = el('<button class="primary">Play again ▸</button>');
+  again.addEventListener('click', () => setupScreen());
+  row.append(dl, cp, again);
+  panel.appendChild(row);
+  app.appendChild(panel);
+}
+
+// ---------------------------------------------------------------- boot ----
+
+setupScreen();

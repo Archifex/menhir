@@ -14,6 +14,8 @@ export type {
   LateBoundParam,
 } from './characters';
 export { createGame, apply, RulesError } from './game';
+export { exportGameLog, replayGameLog, VersionMismatchError } from './export';
+export type { GameLog } from './export';
 export { createRng } from './rng';
 export type { Rng } from './rng';
 export {

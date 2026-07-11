@@ -1,0 +1,144 @@
+/**
+ * Game controller: sits between the pure engine and the screens.
+ *
+ * It owns which seats are human vs AI, auto-plays every AI obligation
+ * (deploys, locks, pending decisions), and tells the UI what the humans need
+ * to do next. The UI never talks to the engine directly except through here.
+ */
+
+import {
+  apply,
+  createGame,
+  createRng,
+  exportGameLog,
+} from '../engine';
+import type {
+  GameConfig,
+  GameState,
+  PendingDecision,
+  PlayerKind,
+  Pos,
+  ProgramAction,
+  Rng,
+  Seat,
+} from '../engine';
+import type { GameLog } from '../engine/export';
+import { randomDecision, randomDeploy, randomProgram } from '../sim/randomAi';
+
+export type UiTask =
+  | { type: 'deploy'; seat: Seat; round: number }
+  | { type: 'program'; seat: Seat; round: number }
+  | { type: 'decision'; pending: PendingDecision }
+  | { type: 'finished' };
+
+export class GameController {
+  readonly state: GameState;
+  readonly kinds: [PlayerKind, PlayerKind, PlayerKind, PlayerKind];
+  private aiRng: Rng;
+
+  constructor(config: GameConfig, seed: number, kinds: [PlayerKind, PlayerKind, PlayerKind, PlayerKind]) {
+    this.kinds = kinds;
+    this.aiRng = createRng(seed ^ 0x5eed);
+    this.state = createGame(config, seed, kinds);
+    this.runAi();
+  }
+
+  isHuman(seat: Seat): boolean {
+    return this.kinds[seat] === 'human';
+  }
+
+  /** The next thing a HUMAN must do (AI obligations are auto-played first). */
+  nextTask(): UiTask {
+    this.runAi();
+    const s = this.state;
+    if (s.pending) {
+      // runAi answered all AI pendings; a remaining one is human.
+      return { type: 'decision', pending: s.pending };
+    }
+    if (s.phase.name === 'deploy') {
+      const round = s.phase.round;
+      for (const seat of [0, 1, 2, 3] as Seat[]) {
+        if (!this.isHuman(seat)) continue;
+        const done = s.characters.some((c) => c.seat === seat && c.deployedRound === round);
+        if (!done) return { type: 'deploy', seat, round };
+      }
+    }
+    if (s.phase.name === 'programming') {
+      const round = s.phase.round;
+      for (const seat of [0, 1, 2, 3] as Seat[]) {
+        if (!this.isHuman(seat)) continue;
+        if (s.players[seat]!.lockedRound < round) return { type: 'program', seat, round };
+      }
+    }
+    return { type: 'finished' };
+  }
+
+  deploy(seat: Seat, round: number, charId: string, spawnSpotIndex: number): void {
+    apply(this.state, { type: 'deploy', seat, round, charId, spawnSpotIndex });
+    this.runAi();
+  }
+
+  lock(seat: Seat, round: number, actions: ProgramAction[]): void {
+    apply(this.state, { type: 'lock', seat, round, actions });
+    this.runAi();
+  }
+
+  decide(choice: Pos): void {
+    const pending = this.state.pending;
+    if (!pending) return;
+    apply(this.state, {
+      type: 'decision',
+      seat: pending.seat,
+      characterId: pending.characterId,
+      choice,
+    });
+    this.runAi();
+  }
+
+  exportLog(): GameLog {
+    return exportGameLog(this.state, this.kinds);
+  }
+
+  /** How many players have locked this round (for the lock-in status row). */
+  lockStatus(round: number): boolean[] {
+    return this.state.players.map((p) => p.lockedRound >= round);
+  }
+
+  /** Auto-play every AI obligation until it's a human's turn (or game end). */
+  private runAi(): void {
+    const s = this.state;
+    let safety = 1000;
+    while (safety-- > 0) {
+      if (s.pending) {
+        if (this.isHuman(s.pending.seat)) return;
+        apply(s, randomDecision(s, this.aiRng));
+        continue;
+      }
+      if (s.phase.name === 'deploy') {
+        const round = s.phase.round;
+        const seat = ([0, 1, 2, 3] as Seat[]).find(
+          (x) =>
+            !this.isHuman(x) &&
+            !s.characters.some((c) => c.seat === x && c.deployedRound === round),
+        );
+        if (seat === undefined) return;
+        const d = randomDeploy(s, seat, round, this.aiRng);
+        apply(s, { type: 'deploy', seat, round, ...d });
+        continue;
+      }
+      if (s.phase.name === 'programming') {
+        const round = s.phase.round;
+        const seat = ([0, 1, 2, 3] as Seat[]).find(
+          (x) => !this.isHuman(x) && s.players[x]!.lockedRound < round,
+        );
+        if (seat === undefined) return;
+        const instance = s.characters.find(
+          (c) => c.seat === seat && c.deployedRound === round,
+        )!;
+        apply(s, { type: 'lock', seat, round, actions: randomProgram(s, instance.charId, this.aiRng) });
+        continue;
+      }
+      return; // resolution (pending handled above) or finished
+    }
+  }
+}

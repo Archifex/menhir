@@ -887,7 +887,13 @@ function damage(
 }
 
 function tickEntityDurations(state: GameState): void {
+  const { round, step } = mustResolution(state);
   for (const e of state.cellEntities) e.stepsRemaining -= 1;
+  for (const e of state.cellEntities) {
+    if (e.stepsRemaining <= 0) {
+      trace(state, { round, step, kind: 'entity-expired', to: e.pos, detail: e.type });
+    }
+  }
   state.cellEntities = state.cellEntities.filter((e) => e.stepsRemaining > 0);
 }
 

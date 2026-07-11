@@ -108,6 +108,7 @@ export type TraceKind =
   | 'damaged'
   | 'killed'
   | 'returned-to-start'
+  | 'entity-expired'
   | 'round-end'
   | 'game-end';
 
