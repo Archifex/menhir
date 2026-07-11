@@ -121,6 +121,19 @@ function applyDeploy(
   if (!player.hand.includes(event.charId) || player.used.includes(event.charId)) {
     throw new RulesError('character not available in hand');
   }
+  const spots = menhirSpots(event.seat, state.config.boardSize);
+  if (event.spawnSpotIndex < 0 || event.spawnSpotIndex >= spots.length) {
+    throw new RulesError('invalid spawn spot');
+  }
+  // One spot per character (OQ10): spawn spots are exclusive, so rewinds
+  // never collide.
+  if (
+    state.characters.some(
+      (c) => c.seat === event.seat && c.spawnSpotIndex === event.spawnSpotIndex,
+    )
+  ) {
+    throw new RulesError('spawn spot already used by another of your characters');
+  }
 
   player.used.push(event.charId);
   state.characters.push({
@@ -203,46 +216,16 @@ function startResolution(state: GameState, round: number): void {
     c.consumedSteps = 0;
     c.pos = { x: -1, y: -1 };
   }
-  // Rewind in deployment order (oldest first). PROVISIONAL RULE (OQ10): a
-  // player has up to 4 characters but only 2 menhir spots, so rewind targets
-  // can collide. Fallback mirrors the return-to-start damage rule: chosen
-  // spot → owner's other spot → nearest free square along the home edge.
-  const byAge = [...state.characters].sort(
-    (a, b) => a.deployedRound - b.deployedRound || a.seat - b.seat,
-  );
-  for (const c of byAge) {
-    c.pos = rewindTarget(state, c);
+  // Rewind: every character returns to its own exclusive spawn spot (OQ10 —
+  // 4 spots per player, one per character, so collisions cannot happen).
+  for (const c of state.characters) {
+    const spot = menhirSpots(c.seat, state.config.boardSize)[c.spawnSpotIndex];
+    if (!spot) throw new RulesError('character has an invalid spawn spot');
+    c.pos = { ...spot };
   }
   state.phase = { name: 'resolution', round, step: 1 };
   trace(state, { round, step: 0, kind: 'round-start' });
   advance(state);
-}
-
-function rewindTarget(state: GameState, c: CharacterInstance): Pos {
-  const spots = menhirSpots(c.seat, state.config.boardSize);
-  const preferred = spots[c.spawnSpotIndex];
-  const other = spots[c.spawnSpotIndex === 0 ? 1 : 0];
-  for (const candidate of [preferred, other]) {
-    if (!occupantAt(state, candidate)) return { ...candidate };
-  }
-  // Both spots taken: nearest free square scanning outward along the home edge.
-  const size = state.config.boardSize;
-  for (let radius = 1; radius < size; radius++) {
-    for (const dx of [-radius, radius]) {
-      const p = edgeNeighbor(preferred, dx, c.seat, size);
-      if (p && inBounds(p, size) && !occupantAt(state, p)) return p;
-    }
-  }
-  throw new RulesError('no free rewind square (board full?)');
-}
-
-function edgeNeighbor(base: Pos, offset: number, seat: Seat, size: number): Pos | null {
-  // Home edges are horizontal for seats 0/2 (vary x) and vertical for 1/3 (vary y).
-  const p =
-    seat === 0 || seat === 2
-      ? { x: base.x + offset, y: base.y }
-      : { x: base.x, y: base.y + offset };
-  return inBounds(p, size) ? p : null;
 }
 
 function occupantAt(state: GameState, pos: Pos): CharacterInstance | undefined {
@@ -463,15 +446,14 @@ function damage(
     trace(state, { round, step, kind: 'killed', characterId: c.id, detail: source });
     return;
   }
-  // return-to-start: back to spawn (chosen spot → other spot → stays put).
+  // return-to-start: back to your own spawn spot; if something is standing
+  // on it mid-round, the first free one of your other spots; else stay put.
   const spots = menhirSpots(c.seat, state.config.boardSize);
-  const preferred = spots[c.spawnSpotIndex];
-  const other = spots[c.spawnSpotIndex === 0 ? 1 : 0];
-  const target = !occupantAt(state, preferred)
-    ? preferred
-    : !occupantAt(state, other)
-      ? other
-      : null;
+  const ordered = [
+    spots[c.spawnSpotIndex],
+    ...spots.filter((_, i) => i !== c.spawnSpotIndex),
+  ];
+  const target = ordered.find((s) => s && !occupantAt(state, s)) ?? null;
   if (target) {
     const from = { ...c.pos };
     c.pos = { ...target };

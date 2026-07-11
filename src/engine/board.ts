@@ -63,33 +63,26 @@ export function inBounds(p: Pos, size: number): boolean {
 }
 
 /**
- * Each seat's two menhir spawn spots sit on its home edge, offset 1 and 5
- * along the edge (from the docx board sketch, 7x7).
+ * Each seat's FOUR menhir spawn spots sit on its home edge — every square
+ * except the two corners and the center (designer ruling OQ10, 2026-07-10:
+ * one spot per character, so rewinds never collide). On a 7-wide edge that
+ * is offsets 1, 2, 4, 5.
  */
-export function menhirSpots(seat: Seat, size: number): [Pos, Pos] {
-  const lo = 1;
-  const hi = size - 2;
+export function menhirSpots(seat: Seat, size: number): Pos[] {
+  const mid = Math.floor(size / 2);
+  const offsets: number[] = [];
+  for (let i = 1; i < size - 1; i++) {
+    if (i !== mid) offsets.push(i);
+  }
   switch (seat) {
     case 0:
-      return [
-        { x: lo, y: size - 1 },
-        { x: hi, y: size - 1 },
-      ];
+      return offsets.map((o) => ({ x: o, y: size - 1 }));
     case 1:
-      return [
-        { x: 0, y: lo },
-        { x: 0, y: hi },
-      ];
+      return offsets.map((o) => ({ x: 0, y: o }));
     case 2:
-      return [
-        { x: lo, y: 0 },
-        { x: hi, y: 0 },
-      ];
+      return offsets.map((o) => ({ x: o, y: 0 }));
     case 3:
-      return [
-        { x: size - 1, y: lo },
-        { x: size - 1, y: hi },
-      ];
+      return offsets.map((o) => ({ x: size - 1, y: o }));
   }
 }
 

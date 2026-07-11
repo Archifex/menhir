@@ -32,8 +32,9 @@ export interface CharacterInstance {
   charId: string;
   seat: Seat;
   deployedRound: number;
-  /** Index (0|1) into the owner's two menhir spots. */
-  spawnSpotIndex: 0 | 1;
+  /** Index (0-3) into the owner's four menhir spots. Exclusive: one spot per
+   *  character (OQ10), so rewinds never collide. */
+  spawnSpotIndex: number;
   /** Locked 8-action program. Never changes after lock — the past is locked. */
   program: ProgramAction[];
   // ---- live state, wiped at every round start ----
@@ -68,7 +69,7 @@ export interface WallEntity {
 }
 
 export type InputEvent =
-  | { type: 'deploy'; seat: Seat; round: number; charId: string; spawnSpotIndex: 0 | 1 }
+  | { type: 'deploy'; seat: Seat; round: number; charId: string; spawnSpotIndex: number }
   | { type: 'lock'; seat: Seat; round: number; actions: ProgramAction[] }
   | { type: 'decision'; seat: Seat; characterId: string; choice: Pos };
 

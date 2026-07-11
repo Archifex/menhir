@@ -4,7 +4,6 @@ import {
   apply,
   createGame,
   menhirSpots,
-  samePos,
 } from '../src/engine';
 import type {
   GameState,
@@ -27,12 +26,13 @@ function movesForward(n: number): ProgramAction[] {
   return p;
 }
 
-/** Deploy round N for all seats: each seat plays its Nth dealt character. */
+/** Deploy round N for all seats: each seat plays its Nth dealt character on
+ *  spawn spot N-1 (spots are exclusive per character — OQ10). */
 function deployAll(state: GameState, round: number): void {
   for (const seat of [0, 1, 2, 3] as Seat[]) {
     const player = state.players[seat]!;
     const charId = player.hand.find((id) => !player.used.includes(id))!;
-    apply(state, { type: 'deploy', seat, round, charId, spawnSpotIndex: 0 });
+    apply(state, { type: 'deploy', seat, round, charId, spawnSpotIndex: round - 1 });
   }
 }
 
@@ -121,7 +121,7 @@ describe('movement', () => {
     apply(g, { type: 'lock', seat: 2, round: 1, actions: passProgram() });
     apply(g, { type: 'lock', seat: 3, round: 1, actions: passProgram() });
     const c = g.characters.find((x) => x.seat === 0)!;
-    const spawn = menhirSpots(0, 7)[0];
+    const spawn = menhirSpots(0, 7)[0]!;
     // seat 0 home edge is the bottom (y=6); forward is -y
     expect(c.pos).toEqual({ x: spawn.x, y: spawn.y - 2 });
   });
@@ -169,16 +169,25 @@ describe('rewind-and-replay (full re-simulation)', () => {
     expect(moves).toHaveLength(6); // 3 in round 1 + 3 replayed in round 2
   });
 
-  it('spawn collision fallback: same spot picked twice → second character shifts', () => {
+  it('spawn spots are exclusive: reusing a spot is rejected at deploy (OQ10)', () => {
     const g = createGame(DEFAULT_CONFIG, 3, KINDS);
-    deployAll(g, 1); // everyone spot 0, all-pass so nobody moves off spawn
+    deployAll(g, 1); // everyone takes their spot 0
     lockAll(g, 1, passProgram);
-    deployAll(g, 2); // same spot 0 again
-    lockAll(g, 2, passProgram);
-    // Seat 0's two characters must occupy two DIFFERENT squares.
-    const mine = g.characters.filter((c) => c.seat === 0);
-    expect(mine).toHaveLength(2);
-    expect(samePos(mine[0]!.pos, mine[1]!.pos)).toBe(false);
+    const player = g.players[0]!;
+    const nextChar = player.hand.find((id) => !player.used.includes(id))!;
+    expect(() =>
+      apply(g, { type: 'deploy', seat: 0, round: 2, charId: nextChar, spawnSpotIndex: 0 }),
+    ).toThrow(/spawn spot already used/);
+  });
+
+  it('each seat has 4 spawn spots: home edge minus corners and center', () => {
+    const spots = menhirSpots(0, 7);
+    expect(spots).toEqual([
+      { x: 1, y: 6 },
+      { x: 2, y: 6 },
+      { x: 4, y: 6 },
+      { x: 5, y: 6 },
+    ]);
   });
 });
 

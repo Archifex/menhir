@@ -20,7 +20,7 @@ The app's primary job is to be a **playtest engine** — to let the designer pla
 
 ## Game Specification (as settled this session)
 
-- **Board:** 7x7. Each player owns one side with 2 menhir spawn spots (m1–m4 pairs). Portal(s) in center.
+- **Board:** 7x7. Each player owns one side with **4 menhir spawn spots** — every home-edge square except the two corners and the center square (designer ruling OQ10, 2026-07-10: spots are exclusive, one per character, so rewind-and-replay never collides). Portal(s) in center.
 - **Win:** most characters alive on portal(s) at end of round 4. Hard 4-round cap; drawless games are fine ("Just play again").
 - **Draft:** each player is randomly dealt 4 of the 17 characters, no repeats across players (16 of 17 in play). Each round, the player picks which remaining dealt character to deploy and which of their 2 menhir spots it spawns on.
 - **Programming:** each round, program 8 actions for the newly deployed character from: move forward, move left, move right, ability, pass. Not card-based — movement and pass freely repeatable. Programs are secret and locked once submitted.
@@ -131,6 +131,7 @@ Full trace in the companion test plan (`travi-unknown-eng-review-test-plan-20260
 7. **Per-ability targeting — RESOLVED (designer):** directional specials (special ↑/←/→) bind direction at programming; residual parameters (Teleport destination, Snipe target, Druid space, Nymph target) bind at execution and re-prompt on every replay (T4).
 8. **Rewind-and-replay scope — RESOLVED (designer, eng review): FULL RE-SIMULATION.** At round start the board wipes to initial state; walls, fires, entangles, AND deaths are re-created by the replay itself — or prevented/changed by the new character's interference. You can retroactively save a character by blocking last round's killer. Fire (two-action) and entangle (2-turn) durations are measured in action steps within the replay. Portal scoring is evaluated once, at the end of round 4's final replay.
 9. **Ogre Bash footprint:** confirm "in front and side to side" = forward + left + right relative to the owner's home edge (3 squares, not behind). Last remaining open question; provisional default = the 3-square reading.
+10. **Spawn spots — RESOLVED (designer, during build 2026-07-10):** 4 spawn spots per player (home edge minus corners and center square), exclusive one-per-character. Discovered while implementing rewind-and-replay: 2 spots × 4 characters guaranteed collisions; 4 exclusive spots dissolve the problem. Supersedes the old 2-spot (m1-m4 pairs) layout from the docx.
 
 ## Success Criteria
 
