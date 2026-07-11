@@ -27,6 +27,12 @@ let vb: VisualBoard | null = null;
 let speed = 1; // 1 = normal, 3 = fast-forward multiplier
 let paused = false;
 let timerDeadline: number | null = null;
+/** The seat last shown behind a privacy gate. Reset whenever a shared screen
+ *  (playback, decision, scoring) plays — so re-entering the SAME seat's turn
+ *  right after (e.g. deploy -> program back to back) doesn't ask them to
+ *  "pass to themselves" twice, while a genuine handoff to someone else, or a
+ *  return to this seat after a shared screen, always re-gates. */
+let lastGatedSeat: Seat | null = null;
 
 // ----------------------------------------------------------- utilities ----
 
@@ -192,6 +198,7 @@ function setupScreen(): void {
     }
     ctl = new GameController(config, Math.floor(Math.random() * 2 ** 31), kinds);
     vb = new VisualBoard(ctl.state);
+    lastGatedSeat = null;
     if (import.meta.env.DEV) (window as unknown as { __menhir: unknown }).__menhir = { ctl, vb };
     tick();
   });
@@ -238,6 +245,8 @@ async function tick(): Promise<void> {
 
 function privacyGate(seat: Seat): Promise<void> {
   if (humanCount() < 2) return Promise.resolve();
+  if (lastGatedSeat === seat) return Promise.resolve(); // same person, back to back — no redundant hand-off
+  lastGatedSeat = seat;
   return new Promise((resolve) => {
     const overlay = el(
       `<div class="privacy"><h1>Pass to ${SEAT_NAMES[seat]}</h1><p class="note">Programs are secret — no peeking.</p><button class="primary">I'm ${SEAT_NAMES[seat]} — show my screen</button></div>`,
@@ -478,6 +487,7 @@ function bannerText(e: TraceEvent, diverged: boolean): string {
 
 function playbackScreen(): Promise<void> {
   return new Promise((resolve) => {
+    lastGatedSeat = null; // shared screen — anyone's next private turn re-gates
     paused = false;
     const container = el('<div></div>');
     const banner = el('<div class="pb-banner">▶ Resolution…</div>');
@@ -532,6 +542,7 @@ function playbackScreen(): Promise<void> {
 }
 
 function decisionScreen(): void {
+  lastGatedSeat = null; // shared screen (decisions resolve live, in the open)
   const pending = ctl!.state.pending!;
   const c = ctl!.state.characters.find((x) => x.id === pending.characterId)!;
   app.innerHTML = '';
@@ -556,6 +567,7 @@ function decisionScreen(): void {
 // ------------------------------------------------------------- scoring ----
 
 function scoringScreen(): void {
+  lastGatedSeat = null; // shared screen; also resets for the next "Play again"
   const state = ctl!.state;
   const scores = state.scores!;
   app.innerHTML = '';
