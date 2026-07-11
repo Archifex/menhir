@@ -66,7 +66,7 @@ The app's primary job is to be a **playtest engine** — to let the designer pla
 | Ability cap | limited (max 4 specials of 8) / unlimited | DEFAULT: limited (designer, OQ4) — unlimited stays as a lab setting |
 | Portals | 1 center / 3 semi-random with majority control | Both fun at the table |
 | Timer | off / human-triggered / always | AI never arms the timer; at expiry, unfilled slots become "pass" and the program locks |
-| Resolution order | seat round-robin / initiative ladder | DEFAULT: seat round-robin (the physically tested rule). Initiative = unique speed 1-16 per character (designer to assign provisional values); first lab experiment (T6.b) |
+| Resolution order | seat round-robin / initiative ladder | DEFAULT: seat round-robin (the physically tested rule). Initiative ladder assigned by designer 2026-07-11, fastest→slowest: General, Monk, Sharpshooter, Mage, Sorcerer, Nymph, Knight, Elf, Paladin, Goblin, Peasant, Cleric, Druid, Troll, Ogre, Golem — first lab experiment (T6.b) |
 | Hotseat | AI seats / human seats 1-4 | Added at eng review (T1): pass-and-play with privacy hand-off screens between programming phases; ships right after AI-only solo |
 
 Backlog (post-v1): random starting terrain.
@@ -130,7 +130,7 @@ Full trace in the companion test plan (`travi-unknown-eng-review-test-plan-20260
 6. **Ability interaction matrix — RESOLVED provisionally (designer):** arming/interrupt model with Cleric → Monk → Paladin priority, one-action-step durations. Recorded under Resolution mechanics defaults. Still to enumerate as tests: whether protection blocks displacement (Slam, Attraction) or only damage; deflect-into-deflect chains; return-to-start vs one-hit-kill parity across fire/arrows/blast.
 7. **Per-ability targeting — RESOLVED (designer):** directional specials (special ↑/←/→) bind direction at programming; residual parameters (Teleport destination, Snipe target, Druid space, Nymph target) bind at execution and re-prompt on every replay (T4).
 8. **Rewind-and-replay scope — RESOLVED (designer, eng review): FULL RE-SIMULATION.** At round start the board wipes to initial state; walls, fires, entangles, AND deaths are re-created by the replay itself — or prevented/changed by the new character's interference. You can retroactively save a character by blocking last round's killer. Fire (two-action) and entangle (2-turn) durations are measured in action steps within the replay. Portal scoring is evaluated once, at the end of round 4's final replay.
-9. **Ogre Bash footprint:** confirm "in front and side to side" = forward + left + right relative to the owner's home edge (3 squares, not behind). Last remaining open question; provisional default = the 3-square reading.
+9. **Ogre Bash footprint — RESOLVED (designer, 2026-07-11):** forward + left + right relative to the owner's home edge (3 squares, not behind). Confirmed the provisional default.
 10. **Spawn spots — RESOLVED (designer, during build 2026-07-10):** 4 spawn spots per player (home edge minus corners and center square), exclusive one-per-character. Discovered while implementing rewind-and-replay: 2 spots × 4 characters guaranteed collisions; 4 exclusive spots dissolve the problem. Supersedes the old 2-spot (m1-m4 pairs) layout from the docx.
 
 ## Success Criteria
