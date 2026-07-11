@@ -76,10 +76,18 @@ export type InputEvent =
 export interface PendingDecision {
   seat: Seat;
   characterId: string;
-  kind: 'destination' | 'target-in-line' | 'space-in-row' | 'target-in-row';
+  kind:
+    | 'destination' // Mage: teleport square
+    | 'target-in-line' // Sharpshooter: which character in the line
+    | 'target-adjacent' // Troll: which adjacent character to slam
+    | 'space-in-row' // Druid: which square gets the entangle
+    | 'target-in-row'; // Nymph: which character to pull
   /** Legal choices, precomputed by the engine. Never empty (empty = fizzle,
    *  which the engine resolves itself without asking). */
   options: Pos[];
+  /** Absolute direction vector carried from the programmed special, when the
+   *  effect needs it after the choice (e.g. Troll's throw direction). */
+  vector?: Pos;
   prompt: string;
 }
 
@@ -143,6 +151,10 @@ export interface GameState {
   walls: WallEntity[];
   phase: Phase;
   pending: PendingDecision | null;
+  /** Character ids whose reactive special (Cleric/Monk/Paladin) is armed for
+   *  the CURRENT action step — computed at step start, before anyone acts
+   *  (OQ6: in effect for the whole step, even ticks before their own). */
+  armedThisStep: string[];
   log: InputEvent[];
   trace: TraceEvent[];
   scores: Scores | null;

@@ -34,6 +34,7 @@ import type {
   CharacterInstance,
   GameState,
   InputEvent,
+  PendingDecision,
   PlayerKind,
   ProgramAction,
   TraceEvent,
@@ -78,6 +79,7 @@ export function createGame(
     walls: [],
     phase: { name: 'deploy', round: 1 },
     pending: null,
+    armedThisStep: [],
     log: [],
     trace: [],
     scores: null,
@@ -225,7 +227,26 @@ function startResolution(state: GameState, round: number): void {
   }
   state.phase = { name: 'resolution', round, step: 1 };
   trace(state, { round, step: 0, kind: 'round-start' });
+  computeArmed(state, round);
   advance(state);
+}
+
+/**
+ * Reactive specials (Cleric Protection, Monk Deflect, Paladin Martyr) arm at
+ * the START of the action step where they were programmed and stay in effect
+ * for the entire step — including other characters' ticks that resolve before
+ * their own (OQ6). A stunned character's inserted pause means its special
+ * shifts a step later, and this computation reflects that automatically.
+ */
+function computeArmed(state: GameState, round: number): void {
+  state.armedThisStep = state.characters
+    .filter((c) => {
+      if (!c.alive || c.deployedRound > round || c.stunned) return false;
+      const action = c.program[c.cursor];
+      if (!action || action.kind !== 'special') return false;
+      return charDef(c.charId).primitive === 'protect-redirect';
+    })
+    .map((c) => c.id);
 }
 
 function occupantAt(state: GameState, pos: Pos): CharacterInstance | undefined {
@@ -260,6 +281,7 @@ function advance(state: GameState): void {
     tickEntityDurations(state);
     if (step < state.config.actionsPerRound) {
       state.phase = { name: 'resolution', round, step: step + 1 };
+      computeArmed(state, round);
       continue;
     }
     trace(state, { round, step, kind: 'round-end' });
@@ -346,13 +368,25 @@ function onEnterCell(state: GameState, c: CharacterInstance, round: number, step
 }
 
 // ---- specials ----------------------------------------------------------
+//
+// EFFECT PRIMITIVES (D6): each character's special is data over one of six
+// primitives. Attacks flow through resolveAttack, which applies the reactive
+// pipeline in designer priority order (OQ6): Cleric → Monk → Paladin.
+//
+//   attack on target
+//        │
+//        ├─ enemy ability + armed friendly Cleric adjacent? ──► PROTECTED
+//        ├─ damage + target IS an armed Monk? ──► DEFLECT: first character
+//        │      in the Monk's programmed direction becomes the new target
+//        │      (recursive, depth-capped — deflect chains are legal)
+//        ├─ damage + armed friendly Paladin elsewhere? ──► Paladin SUFFERS
+//        └─ otherwise ──► effect lands (damage / stun / displace)
 
-/**
- * T2 implements the decisions plumbing with Mage Teleport (the fully
- * late-bound special). The remaining primitives land in T3/T4; until then
- * other specials fizzle with an explicit trace so playtests can't silently
- * mistake a missing feature for a rule.
- */
+type AttackEffect =
+  | { type: 'damage' }
+  | { type: 'stun' }
+  | { type: 'displace'; vector: Pos; distance: number };
+
 function executeSpecial(
   state: GameState,
   c: CharacterInstance,
@@ -361,42 +395,377 @@ function executeSpecial(
   step: number,
 ): void {
   const def = charDef(c.charId);
-  if (def.id === 'mage') {
-    const options = adjacentFree(state, c);
-    if (options.length === 0) {
-      // Fizzle rule (D5): zero legal choices — the action is spent, no effect.
-      trace(state, { round, step, kind: 'fizzled', characterId: c.id, detail: 'teleport: no legal destination' });
+  const vector = action.dir ? directionVector(c.seat, action.dir) : null;
+
+  switch (def.id) {
+    case 'mage': {
+      const options = adjacentSquares(state, c.pos).filter(
+        (p) => !occupantAt(state, p),
+      );
+      if (!requestOrFizzle(state, c, round, step, 'destination', options, null, 'Choose a Teleport destination')) return;
       return;
     }
-    state.pending = {
-      seat: c.seat,
-      characterId: c.id,
-      kind: 'destination',
-      options,
-      prompt: 'Choose a Teleport destination',
-    };
-    return;
+    case 'sorcerer': {
+      // Blast: ALL characters within the first 3 cells of the line.
+      if (!vector) return fizzle(state, c, round, step, 'blast: no direction');
+      const targets = lineCharacters(state, c.pos, vector, 3);
+      if (targets.length === 0) return fizzle(state, c, round, step, 'blast: nobody in the line');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'blast' });
+      for (const t of targets) resolveAttack(state, c, t, { type: 'damage' }, round, step, 0);
+      return;
+    }
+    case 'elf': {
+      // Flurry: the FIRST character in the direction.
+      if (!vector) return fizzle(state, c, round, step, 'flurry: no direction');
+      const first = lineCharacters(state, c.pos, vector, Infinity)[0];
+      if (!first) return fizzle(state, c, round, step, 'flurry: nobody in the line');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'flurry of arrows' });
+      resolveAttack(state, c, first, { type: 'damage' }, round, step, 0);
+      return;
+    }
+    case 'sharpshooter': {
+      // Snipe: ONE CHOSEN character in the line (late-bound target).
+      if (!vector) return fizzle(state, c, round, step, 'snipe: no direction');
+      const candidates = lineCharacters(state, c.pos, vector, Infinity).map((t) => t.pos);
+      requestOrFizzle(state, c, round, step, 'target-in-line', candidates, vector, 'Choose a Snipe target');
+      return;
+    }
+    case 'troll': {
+      // Slam: an adjacent character thrown 3 spaces (late-bound target when
+      // more than one candidate; auto when exactly one).
+      if (!vector) return fizzle(state, c, round, step, 'slam: no direction');
+      const adj = adjacentSquares(state, c.pos)
+        .map((p) => occupantAt(state, p))
+        .filter((t): t is CharacterInstance => !!t)
+        .map((t) => t.pos);
+      requestOrFizzle(state, c, round, step, 'target-adjacent', adj, vector, 'Choose who to Slam');
+      return;
+    }
+    case 'goblin': {
+      // Immolate: fire in the adjacent square in the programmed direction.
+      if (!vector) return fizzle(state, c, round, step, 'immolate: no direction');
+      const target = add(c.pos, vector);
+      if (!inBounds(target, state.config.boardSize)) {
+        return fizzle(state, c, round, step, 'immolate: off board');
+      }
+      state.cellEntities.push({ type: 'fire', pos: target, stepsRemaining: 2, ownerSeat: c.seat });
+      trace(state, { round, step, kind: 'special', characterId: c.id, to: target, detail: 'immolate' });
+      const victim = occupantAt(state, target);
+      if (victim) resolveAttack(state, c, victim, { type: 'damage' }, round, step, 0);
+      return;
+    }
+    case 'peasant': {
+      // Build: wall on the edge between the Peasant and the adjacent square
+      // in the programmed direction.
+      if (!vector) return fizzle(state, c, round, step, 'build: no direction');
+      const across = add(c.pos, vector);
+      if (!inBounds(across, state.config.boardSize)) {
+        return fizzle(state, c, round, step, 'build: off board');
+      }
+      if (wallBetween(state, c.pos, across)) {
+        return fizzle(state, c, round, step, 'build: wall already there');
+      }
+      state.walls.push({ pos: { ...c.pos }, side: vector });
+      trace(state, { round, step, kind: 'special', characterId: c.id, to: across, detail: 'build wall' });
+      return;
+    }
+    case 'druid': {
+      // Entangle: 2-turn obstacle on a chosen empty space in the line.
+      if (!vector) return fizzle(state, c, round, step, 'entangle: no direction');
+      const cells = lineCells(state, c.pos, vector).filter(
+        (p) =>
+          !occupantAt(state, p) &&
+          !state.cellEntities.some((e) => samePos(e.pos, p)),
+      );
+      requestOrFizzle(state, c, round, step, 'space-in-row', cells, vector, 'Choose where to Entangle');
+      return;
+    }
+    case 'nymph': {
+      // Attraction: pull one chosen character in the line one space closer.
+      if (!vector) return fizzle(state, c, round, step, 'attraction: no direction');
+      const candidates = lineCharacters(state, c.pos, vector, Infinity).map((t) => t.pos);
+      requestOrFizzle(state, c, round, step, 'target-in-row', candidates, vector, 'Choose who to Attract');
+      return;
+    }
+    case 'ogre': {
+      // Bash: stun adjacent forward + left + right (OQ9 provisional — not behind).
+      const dirs = (['forward', 'left', 'right'] as const).map((d) =>
+        directionVector(c.seat, d),
+      );
+      const victims = dirs
+        .map((v) => occupantAt(state, add(c.pos, v)))
+        .filter((t): t is CharacterInstance => !!t);
+      if (victims.length === 0) return fizzle(state, c, round, step, 'bash: nobody adjacent');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'bash' });
+      for (const v of victims) resolveAttack(state, c, v, { type: 'stun' }, round, step, 0);
+      return;
+    }
+    case 'knight': {
+      // Charge: move until encountering an object (portal is not an object).
+      if (!vector) return fizzle(state, c, round, step, 'charge: no direction');
+      let moved = 0;
+      while (canEnter(state, c, c.pos, add(c.pos, vector))) {
+        const from = { ...c.pos };
+        c.pos = add(c.pos, vector);
+        moved += 1;
+        trace(state, { round, step, kind: 'special', characterId: c.id, from, to: { ...c.pos }, detail: 'charge' });
+        onEnterCell(state, c, round, step);
+        if (!c.alive) return; // charged into fire under one-hit-kill
+      }
+      if (moved === 0) fizzle(state, c, round, step, 'charge: immediately blocked');
+      return;
+    }
+    case 'golem': {
+      // Tireless: one move ignoring obstacles (walls, entangle, fire damage).
+      // Characters and the board edge still block (they are not "obstacles").
+      if (!vector) return fizzle(state, c, round, step, 'tireless: no direction');
+      const to = add(c.pos, vector);
+      if (!inBounds(to, state.config.boardSize) || occupantAt(state, to)) {
+        return fizzle(state, c, round, step, 'tireless: blocked by character or edge');
+      }
+      const from = { ...c.pos };
+      c.pos = to;
+      trace(state, { round, step, kind: 'special', characterId: c.id, from, to, detail: 'tireless (ignores obstacles)' });
+      return; // deliberately NO onEnterCell: Golem ignores fire
+    }
+    case 'general': {
+      // Rally: the CLOSEST friendly character moves 1 in the direction.
+      if (!vector) return fizzle(state, c, round, step, 'rally: no direction');
+      const friends = state.characters.filter(
+        (x) => x.alive && x.seat === c.seat && x.id !== c.id && x.deployedRound <= round,
+      );
+      if (friends.length === 0) return fizzle(state, c, round, step, 'rally: no friendly characters');
+      friends.sort(
+        (a, b) =>
+          manhattan(a.pos, c.pos) - manhattan(b.pos, c.pos) ||
+          a.deployedRound - b.deployedRound,
+      );
+      const target = friends[0]!;
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: `rally ${target.id}` });
+      forcedMove(state, target, vector, 1, round, step);
+      return;
+    }
+    case 'cleric':
+    case 'paladin':
+    case 'monk': {
+      // Reactive specials do nothing on their own tick — they armed at the
+      // start of this step (computeArmed) and trigger as interrupts (OQ6).
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: `${def.abilityName.toLowerCase()} armed this step` });
+      return;
+    }
+    default:
+      fizzle(state, c, round, step, `${def.abilityName}: not implemented`);
   }
-  trace(state, {
-    round,
-    step,
-    kind: 'fizzled',
-    characterId: c.id,
-    detail: `${def.abilityName}: not implemented yet (T3/T4)`,
-  });
 }
 
-function adjacentFree(state: GameState, c: CharacterInstance): Pos[] {
+function fizzle(
+  state: GameState,
+  c: CharacterInstance,
+  round: number,
+  step: number,
+  detail: string,
+): void {
+  // Fizzle rule (D5): the action is spent, nothing happens, explicitly traced.
+  trace(state, { round, step, kind: 'fizzled', characterId: c.id, detail });
+}
+
+/** Set a PendingDecision, auto-resolve a single option, or fizzle on none.
+ *  Returns false when it fizzled. */
+function requestOrFizzle(
+  state: GameState,
+  c: CharacterInstance,
+  round: number,
+  step: number,
+  kind: PendingDecision['kind'],
+  options: Pos[],
+  vector: Pos | null,
+  prompt: string,
+): boolean {
+  if (options.length === 0) {
+    fizzle(state, c, round, step, `${prompt}: no legal option`);
+    return false;
+  }
+  state.pending = {
+    seat: c.seat,
+    characterId: c.id,
+    kind,
+    options,
+    ...(vector ? { vector } : {}),
+    prompt,
+  };
+  if (options.length === 1) {
+    // Exactly one legal choice: resolve it inline, no prompt needed.
+    resolvePendingChoice(state, options[0]!, round, step);
+  }
+  return true;
+}
+
+function adjacentSquares(state: GameState, pos: Pos): Pos[] {
   const out: Pos[] = [];
   for (let dx = -1; dx <= 1; dx++) {
     for (let dy = -1; dy <= 1; dy++) {
       if (dx === 0 && dy === 0) continue;
-      const p = { x: c.pos.x + dx, y: c.pos.y + dy };
-      if (inBounds(p, state.config.boardSize) && !occupantAt(state, p)) out.push(p);
+      const p = { x: pos.x + dx, y: pos.y + dy };
+      if (inBounds(p, state.config.boardSize)) out.push(p);
     }
   }
   return out;
 }
+
+/** Cells along a line from origin (exclusive) until the wall/edge stops it. */
+function lineCells(state: GameState, origin: Pos, vector: Pos): Pos[] {
+  const out: Pos[] = [];
+  let prev = origin;
+  let cur = add(origin, vector);
+  while (inBounds(cur, state.config.boardSize) && !wallBetween(state, prev, cur)) {
+    out.push(cur);
+    prev = cur;
+    cur = add(cur, vector);
+  }
+  return out;
+}
+
+/** Characters along a line, nearest first. Walls stop the line; characters do
+ *  NOT stop it (Sorcerer hits all three in his 3-cell line). */
+function lineCharacters(
+  state: GameState,
+  origin: Pos,
+  vector: Pos,
+  range: number,
+): CharacterInstance[] {
+  return lineCells(state, origin, vector)
+    .slice(0, range === Infinity ? undefined : range)
+    .map((p) => occupantAt(state, p))
+    .filter((t): t is CharacterInstance => !!t);
+}
+
+function manhattan(a: Pos, b: Pos): number {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+}
+
+function isArmed(state: GameState, c: CharacterInstance): boolean {
+  return state.armedThisStep.includes(c.id);
+}
+
+/**
+ * The reactive pipeline (OQ6 priority: Cleric → Monk → Paladin). Cleric blocks
+ * any ENEMY ability effect on protected friends; Monk and Paladin react to
+ * damage ("attacks") only. Depth caps deflect chains.
+ */
+function resolveAttack(
+  state: GameState,
+  source: CharacterInstance,
+  target: CharacterInstance,
+  effect: AttackEffect,
+  round: number,
+  step: number,
+  depth: number,
+): void {
+  if (depth > 4) {
+    trace(state, { round, step, kind: 'fizzled', characterId: target.id, detail: 'deflect chain exhausted' });
+    return;
+  }
+  const isEnemyAbility = source.seat !== target.seat;
+
+  // 1. Cleric: protects friendly characters adjacent to an armed Cleric from
+  //    enemy abilities (all effect types). The Cleric does not protect itself.
+  if (isEnemyAbility) {
+    const protectedByCleric = state.characters.some(
+      (cl) =>
+        cl.alive &&
+        cl.seat === target.seat &&
+        cl.id !== target.id &&
+        charDef(cl.charId).id === 'cleric' &&
+        isArmed(state, cl) &&
+        manhattanAdjacent(cl.pos, target.pos),
+    );
+    if (protectedByCleric) {
+      trace(state, { round, step, kind: 'special', characterId: target.id, detail: 'protected by Cleric' });
+      return;
+    }
+  }
+
+  if (effect.type === 'damage') {
+    // 2. Monk: an armed Monk hit by an attack redirects it.
+    if (charDef(target.charId).id === 'monk' && isArmed(state, target)) {
+      const dir = monkDeflectVector(state, target);
+      if (dir) {
+        trace(state, { round, step, kind: 'special', characterId: target.id, detail: 'deflect' });
+        const next = lineCharacters(state, target.pos, dir, Infinity)[0];
+        if (next) {
+          resolveAttack(state, source, next, effect, round, step, depth + 1);
+        }
+        return; // Monk is unaffected either way
+      }
+    }
+    // 3. Paladin: an armed friendly Paladin suffers the attack instead.
+    const paladin = state.characters.find(
+      (p) =>
+        p.alive &&
+        p.seat === target.seat &&
+        p.id !== target.id &&
+        charDef(p.charId).id === 'paladin' &&
+        isArmed(state, p),
+    );
+    if (paladin) {
+      trace(state, { round, step, kind: 'special', characterId: paladin.id, detail: `martyr for ${target.id}` });
+      damage(state, paladin, round, step, 'martyr');
+      return;
+    }
+    damage(state, target, round, step, charDef(source.charId).abilityName.toLowerCase());
+    return;
+  }
+
+  if (effect.type === 'stun') {
+    target.stunned = true;
+    trace(state, { round, step, kind: 'special', characterId: target.id, detail: 'stunned' });
+    return;
+  }
+
+  forcedMove(state, target, effect.vector, effect.distance, round, step);
+}
+
+function manhattanAdjacent(a: Pos, b: Pos): boolean {
+  return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) === 1;
+}
+
+/** The Monk's programmed deflect direction for its armed special this step. */
+function monkDeflectVector(state: GameState, monk: CharacterInstance): Pos | null {
+  const action = monk.program[monk.cursor];
+  if (action && action.kind === 'special' && action.dir) {
+    return directionVector(monk.seat, action.dir);
+  }
+  // If the Monk already acted this step, the armed action is the one behind
+  // the cursor.
+  const prev = monk.program[monk.cursor - 1];
+  if (prev && prev.kind === 'special' && prev.dir) {
+    return directionVector(monk.seat, prev.dir);
+  }
+  return null;
+}
+
+/** Displacement: one cell at a time, stopping short of edge/wall/occupied/
+ *  entangle; fire triggers on each entered cell. No damage from the move. */
+function forcedMove(
+  state: GameState,
+  target: CharacterInstance,
+  vector: Pos,
+  distance: number,
+  round: number,
+  step: number,
+): void {
+  for (let i = 0; i < distance; i++) {
+    const to = add(target.pos, vector);
+    if (!canEnter(state, target, target.pos, to)) break;
+    const from = { ...target.pos };
+    target.pos = to;
+    trace(state, { round, step, kind: 'moved', characterId: target.id, from, to, detail: 'forced' });
+    onEnterCell(state, target, round, step);
+    if (!target.alive) return;
+  }
+}
+
+// ---- decisions ----------------------------------------------------------
 
 function applyDecision(
   state: GameState,
@@ -410,21 +779,70 @@ function applyDecision(
   if (!pending.options.some((o) => samePos(o, event.choice))) {
     throw new RulesError('choice is not among the legal options');
   }
+  const { round, step } = mustResolution(state);
+  resolvePendingChoice(state, event.choice, round, step);
+  advance(state);
+}
+
+/** Apply the chosen option of the current PendingDecision and clear it. */
+function resolvePendingChoice(
+  state: GameState,
+  choice: Pos,
+  round: number,
+  step: number,
+): void {
+  const pending = state.pending;
+  if (!pending) throw new RulesError('no decision pending');
   const c = state.characters.find((x) => x.id === pending.characterId);
   if (!c) throw new RulesError('pending character vanished');
+  state.pending = null;
 
-  const { round, step } = mustResolution(state);
-  if (pending.kind === 'destination') {
-    const from = { ...c.pos };
-    c.pos = { ...event.choice };
-    trace(state, { round, step, kind: 'special', characterId: c.id, from, to: c.pos, detail: 'teleport' });
-    state.pending = null;
-    onEnterCell(state, c, round, step);
-  } else {
-    // target-in-line / space-in-row / target-in-row arrive with T3/T4.
-    state.pending = null;
+  switch (pending.kind) {
+    case 'destination': {
+      const from = { ...c.pos };
+      c.pos = { ...choice };
+      trace(state, { round, step, kind: 'special', characterId: c.id, from, to: c.pos, detail: 'teleport' });
+      onEnterCell(state, c, round, step);
+      return;
+    }
+    case 'target-in-line': {
+      const target = occupantAt(state, choice);
+      if (!target) return fizzle(state, c, round, step, 'snipe: target vanished');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'snipe' });
+      resolveAttack(state, c, target, { type: 'damage' }, round, step, 0);
+      return;
+    }
+    case 'target-adjacent': {
+      const target = occupantAt(state, choice);
+      if (!target || !pending.vector) return fizzle(state, c, round, step, 'slam: target vanished');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'slam' });
+      resolveAttack(
+        state, c, target,
+        { type: 'displace', vector: pending.vector, distance: 3 },
+        round, step, 0,
+      );
+      return;
+    }
+    case 'space-in-row': {
+      state.cellEntities.push({ type: 'entangle', pos: { ...choice }, stepsRemaining: 2, ownerSeat: c.seat });
+      trace(state, { round, step, kind: 'special', characterId: c.id, to: choice, detail: 'entangle' });
+      return;
+    }
+    case 'target-in-row': {
+      const target = occupantAt(state, choice);
+      if (!target) return fizzle(state, c, round, step, 'attraction: target vanished');
+      // Pull one space TOWARD the Nymph: opposite of the outgoing line vector.
+      const v = pending.vector;
+      if (!v) return fizzle(state, c, round, step, 'attraction: no direction');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'attraction' });
+      resolveAttack(
+        state, c, target,
+        { type: 'displace', vector: { x: -v.x, y: -v.y }, distance: 1 },
+        round, step, 0,
+      );
+      return;
+    }
   }
-  advance(state);
 }
 
 function mustResolution(state: GameState): { round: number; step: number } {
