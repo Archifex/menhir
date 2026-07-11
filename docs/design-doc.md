@@ -10,7 +10,7 @@ Mode: Builder
 
 Travis designed Menhir, a 4-player king-of-the-hill board game on a 7x7 board: players draft fantasy characters, secretly pre-program simple action sequences (move forward, move left, move right, ability, pass), and resolve them in order across 4 rounds, with characters from earlier rounds executing programs that were locked in rounds ago ("time travel"). It is fun at the table but has crippling manual bookkeeping ("action tax"): flipping cards in strict order across up to 16 characters, moving projectiles each maneuver, tracking walls/fires/pauses. Worse, the bookkeeping made playtesting so slow that the design itself has never been validated at volume: "We have never really been able to test this game to the extent necessary because it took too long to get the reps on what is really a simple game."
 
-The app's primary job is to be a **playtest engine** — to let the designer play 50 games in a weekend and answer his own open rules questions. It is also his first AI-assisted coding project (learning goal), and long-term he sees a licensing pitch (e.g., Riot Games, League of Legends characters, "semi-MOBA" framing) — notable because Riot's own board game, Mechs vs Minions, is built on the same action-programming mechanism family.
+The app's primary job is to be a **playtest engine** — to let the designer play 50 games in a weekend and answer his own open rules questions. It is also his first AI-assisted coding project (learning goal), and long-term he sees a possible licensed-IP partnership as a commercialization path — notable because this action-programming mechanism family already has commercial precedent (e.g., Mechs vs Minions).
 
 ## What Makes This Cool
 
