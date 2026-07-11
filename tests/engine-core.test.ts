@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHARACTERS,
   DEFAULT_CONFIG,
   apply,
   createGame,
@@ -235,6 +236,54 @@ describe('late-bound decisions (Mage Teleport)', () => {
     expect(g.pending).toBeNull();
     expect(mage.pos).toEqual(choice);
     expect(g.phase).toEqual({ name: 'deploy', round: 2 });
+  });
+});
+
+describe('resolution order toggle', () => {
+  it('seat-round-robin (default): lower seat acts first regardless of character speed', () => {
+    // Golem (initiative 16, slowest) in seat 0; General (initiative 1,
+    // fastest) in seat 3. Under seat order, seat 0 still goes first.
+    const g = createGame(DEFAULT_CONFIG, 3, KINDS);
+    g.players[0]!.hand = ['golem', ...g.players[0]!.hand.slice(1)];
+    g.players[3]!.hand = ['general', ...g.players[3]!.hand.slice(1)];
+    apply(g, { type: 'deploy', seat: 0, round: 1, charId: 'golem', spawnSpotIndex: 0 });
+    apply(g, { type: 'deploy', seat: 1, round: 1, charId: g.players[1]!.hand[0]!, spawnSpotIndex: 0 });
+    apply(g, { type: 'deploy', seat: 2, round: 1, charId: g.players[2]!.hand[0]!, spawnSpotIndex: 0 });
+    apply(g, { type: 'deploy', seat: 3, round: 1, charId: 'general', spawnSpotIndex: 0 });
+    lockAll(g, 1, () => movesForward(1));
+
+    const golemId = g.characters.find((c) => c.charId === 'golem')!.id;
+    const generalId = g.characters.find((c) => c.charId === 'general')!.id;
+    const step1 = g.trace.filter((t) => t.round === 1 && t.step === 1 && t.characterId);
+    const golemIdx = step1.findIndex((t) => t.characterId === golemId);
+    const generalIdx = step1.findIndex((t) => t.characterId === generalId);
+    expect(golemIdx).toBeLessThan(generalIdx); // seat 0 (Golem) before seat 3 (General)
+  });
+
+  it('initiative-ladder: faster character acts first regardless of seat', () => {
+    const config = { ...DEFAULT_CONFIG, resolutionOrder: 'initiative-ladder' as const };
+    const g = createGame(config, 3, KINDS);
+    g.players[0]!.hand = ['golem', ...g.players[0]!.hand.slice(1)];
+    g.players[3]!.hand = ['general', ...g.players[3]!.hand.slice(1)];
+    apply(g, { type: 'deploy', seat: 0, round: 1, charId: 'golem', spawnSpotIndex: 0 });
+    apply(g, { type: 'deploy', seat: 1, round: 1, charId: g.players[1]!.hand[0]!, spawnSpotIndex: 0 });
+    apply(g, { type: 'deploy', seat: 2, round: 1, charId: g.players[2]!.hand[0]!, spawnSpotIndex: 0 });
+    apply(g, { type: 'deploy', seat: 3, round: 1, charId: 'general', spawnSpotIndex: 0 });
+    lockAll(g, 1, () => movesForward(1));
+
+    const golemId = g.characters.find((c) => c.charId === 'golem')!.id;
+    const generalId = g.characters.find((c) => c.charId === 'general')!.id;
+    const step1 = g.trace.filter((t) => t.round === 1 && t.step === 1 && t.characterId);
+    const golemIdx = step1.findIndex((t) => t.characterId === golemId);
+    const generalIdx = step1.findIndex((t) => t.characterId === generalId);
+    expect(generalIdx).toBeLessThan(golemIdx); // General (initiative 1) before Golem (initiative 16)
+  });
+
+  it('every character has a defined initiative used by the ladder', () => {
+    for (const c of CHARACTERS) {
+      expect(c.initiative).toBeGreaterThanOrEqual(1);
+      expect(c.initiative).toBeLessThanOrEqual(16);
+    }
   });
 });
 

@@ -4,6 +4,7 @@
  *   npm run sim -- --games 10000
  *   npm run sim -- --games 5000 --damage return-to-start --portals 3
  *   npm run sim -- --games 5000 --cap unlimited
+ *   npm run sim -- --games 5000 --order initiative
  *
  * Reports crashes/softlocks (must be zero), draw rate, wins by seat (the
  * seat-order confound, measured), and per-character win rates (random-tier:
@@ -29,11 +30,13 @@ const config: GameConfig = {
     arg('portals', DEFAULT_CONFIG.portalLayout === 'single-center' ? '1' : '3') === '3'
       ? 'three-semi-random'
       : 'single-center',
+  resolutionOrder:
+    arg('order', 'seat') === 'initiative' ? 'initiative-ladder' : 'seat-round-robin',
 };
 
 console.log(`menhir sim — engine v${ENGINE_VERSION}`);
 console.log(
-  `config: damage=${config.damageModel} cap=${config.abilityCap} portals=${config.portalLayout}`,
+  `config: damage=${config.damageModel} cap=${config.abilityCap} portals=${config.portalLayout} order=${config.resolutionOrder}`,
 );
 console.log(`running ${games} games from seed ${baseSeed}...`);
 

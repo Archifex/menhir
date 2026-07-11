@@ -180,6 +180,10 @@ function setupScreen(): void {
   const cap = mk('Ability cap', [['limited', 'Limited (max 4 of 8)'], ['unlimited', 'Unlimited']]);
   const portals = mk('Portals', [['single-center', '1 (center)'], ['three-semi-random', '3 (semi-random)']]);
   const timer = mk('Timer', [['human-triggered', 'Arms on human lock-in'], ['off', 'Off'], ['always', 'Always']]);
+  const order = mk('Resolution order', [
+    ['seat-round-robin', 'Seat order (tested)'],
+    ['initiative-ladder', 'Initiative ladder (General fastest → Golem slowest)'],
+  ]);
 
   panel.appendChild(grid);
   const start = el('<button class="primary">Start game ▸</button>');
@@ -190,6 +194,7 @@ function setupScreen(): void {
       abilityCap: cap.value as GameConfig['abilityCap'],
       portalLayout: portals.value as GameConfig['portalLayout'],
       timerMode: timer.value as GameConfig['timerMode'],
+      resolutionOrder: order.value as GameConfig['resolutionOrder'],
     };
     const kinds = seatSelects.map((s) => s.value as PlayerKind) as [PlayerKind, PlayerKind, PlayerKind, PlayerKind];
     if (!kinds.includes('human')) {

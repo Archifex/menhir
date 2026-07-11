@@ -256,8 +256,17 @@ function occupantAt(state: GameState, pos: Pos): CharacterInstance | undefined {
 /** Characters participating in the current round's replay, in execution order. */
 function executionOrder(state: GameState, round: number): CharacterInstance[] {
   const active = state.characters.filter((c) => c.deployedRound <= round);
-  // seat-round-robin: seats 0..3, oldest character first within a seat.
-  // (initiative-ladder ordering lands with T6.b once speeds are assigned.)
+  if (state.config.resolutionOrder === 'initiative-ladder') {
+    // Lower initiative acts first; ties (shouldn't occur — values are meant
+    // to be unique) fall back to seat then deployment order for determinism.
+    return active.sort(
+      (a, b) =>
+        charDef(a.charId).initiative - charDef(b.charId).initiative ||
+        a.seat - b.seat ||
+        a.deployedRound - b.deployedRound,
+    );
+  }
+  // seat-round-robin (default): seats 0..3, oldest character first within a seat.
   return active.sort(
     (a, b) => a.seat - b.seat || a.deployedRound - b.deployedRound,
   );

@@ -24,6 +24,22 @@ describe('canonical roster', () => {
     );
     expect(lateBound.sort()).toEqual(['druid', 'mage', 'nymph', 'sharpshooter']);
   });
+
+  it('has a complete, unique initiative ladder 1-16 (designer-assigned 2026-07-11)', () => {
+    const initiatives = CHARACTERS.map((c) => c.initiative).sort((a, b) => a - b);
+    expect(initiatives).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+  });
+
+  it('matches the designer\'s fastest-to-slowest initiative order', () => {
+    const byInitiative = [...CHARACTERS]
+      .sort((a, b) => a.initiative - b.initiative)
+      .map((c) => c.name);
+    expect(byInitiative).toEqual([
+      'General', 'Monk', 'Sharpshooter', 'Mage', 'Sorcerer', 'Nymph',
+      'Knight', 'Elf', 'Paladin', 'Goblin', 'Peasant', 'Cleric',
+      'Druid', 'Troll', 'Ogre', 'Golem',
+    ]);
+  });
 });
 
 describe('default config', () => {

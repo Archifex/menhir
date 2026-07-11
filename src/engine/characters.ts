@@ -38,8 +38,9 @@ export interface CharacterDef {
   direction: 'programmed' | 'none';
   lateBound: LateBoundParam;
   /**
-   * Provisional initiative speed for the initiative-ladder toggle
-   * (1 = fastest, 16 = slowest). Values TBD by designer — 0 = unassigned.
+   * Initiative speed for the initiative-ladder resolution-order toggle
+   * (1 = fastest, 16 = slowest, unique). Designer-assigned 2026-07-11.
+   * Ignored under the default seat-round-robin order.
    */
   initiative: number;
 }
@@ -53,7 +54,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'forced-move',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 1,
   },
   {
     id: 'knight',
@@ -64,7 +65,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'self-move',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 7,
   },
   {
     id: 'sorcerer',
@@ -74,7 +75,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'line-attack',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 5,
   },
   {
     id: 'sharpshooter',
@@ -84,7 +85,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'line-attack',
     direction: 'programmed',
     lateBound: 'target-in-line',
-    initiative: 0,
+    initiative: 3,
   },
   {
     id: 'troll',
@@ -95,7 +96,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'forced-move',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 14,
   },
   {
     id: 'goblin',
@@ -106,7 +107,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'spawn-entity',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 10,
   },
   {
     id: 'peasant',
@@ -117,7 +118,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'spawn-entity',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 11,
   },
   {
     id: 'elf',
@@ -127,18 +128,18 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'line-attack',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 8,
   },
   {
     id: 'ogre',
     name: 'Ogre',
     abilityName: 'Bash',
     effect:
-      'Stun all adjacent characters, in front and side to side (forward + left + right; not behind — OQ9 provisional).',
+      'Stun all adjacent characters, in front and side to side (forward + left + right; not behind).',
     primitive: 'stun',
     direction: 'none',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 15,
   },
   {
     id: 'cleric',
@@ -149,7 +150,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'protect-redirect',
     direction: 'none',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 12,
   },
   {
     id: 'paladin',
@@ -160,7 +161,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'protect-redirect',
     direction: 'none',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 9,
   },
   {
     id: 'monk',
@@ -171,7 +172,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'protect-redirect',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 2,
   },
   {
     id: 'mage',
@@ -181,7 +182,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'self-move',
     direction: 'none',
     lateBound: 'destination',
-    initiative: 0,
+    initiative: 4,
   },
   {
     id: 'golem',
@@ -192,7 +193,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'self-move',
     direction: 'programmed',
     lateBound: 'none',
-    initiative: 0,
+    initiative: 16,
   },
   {
     id: 'druid',
@@ -202,7 +203,7 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'spawn-entity',
     direction: 'programmed',
     lateBound: 'space-in-row',
-    initiative: 0,
+    initiative: 13,
   },
   {
     id: 'nymph',
@@ -212,6 +213,6 @@ export const CHARACTERS: readonly CharacterDef[] = [
     primitive: 'forced-move',
     direction: 'programmed',
     lateBound: 'target-in-row',
-    initiative: 0,
+    initiative: 6,
   },
 ];
