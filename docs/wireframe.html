@@ -1,0 +1,176 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Menhir wireframe</title>
+<style>
+  /* Intentionally rough wireframe: grayscale, thin borders, system fonts */
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background:#fafafa; color:#333; margin:0; padding:16px; }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:1px; color:#888; margin:24px 0 8px; }
+  .screen { display:flex; gap:16px; align-items:flex-start; border:1px dashed #bbb; padding:16px; background:#fff; margin-bottom:24px; }
+  .note { font-size:11px; color:#999; margin-top:4px; }
+
+  /* Board */
+  .board { display:grid; grid-template-columns:repeat(7, 44px); grid-template-rows:repeat(7, 44px); gap:2px; }
+  .tile { border:1px solid #ccc; background:#f4f4f4; position:relative; font-size:9px; color:#aaa; display:flex; align-items:center; justify-content:center; }
+  .portal { background:repeating-linear-gradient(45deg,#e8e8e8,#e8e8e8 4px,#d4d4d4 4px,#d4d4d4 8px); border:2px solid #888; font-weight:bold; color:#555; }
+  .tok { width:30px; height:30px; border-radius:50%; border:2px solid #666; background:#fff; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:bold; }
+  .p1 { border-style:solid; }   /* each player would be a color; wireframe = border styles */
+  .p2 { border-style:dashed; }
+  .p3 { border-style:dotted; }
+  .p4 { border-style:double; }
+  .ghost { opacity:.45; }       /* past-round character (locked program) */
+  .wall-r { box-shadow: inset -4px 0 0 #555; }
+  .fire { background:#ddd; }
+  .fire::after { content:"🔥"; position:absolute; font-size:12px; top:1px; right:1px; filter:grayscale(1); }
+
+  /* Timeline rail (the time-travel UI) */
+  .timeline { width:120px; }
+  .round { border:1px solid #ccc; padding:6px; margin-bottom:6px; background:#fff; }
+  .round.locked { background:#efefef; }
+  .round h4 { margin:0 0 4px; font-size:11px; }
+  .mini-actions { display:flex; flex-wrap:wrap; gap:2px; }
+  .mini { width:16px; height:16px; border:1px solid #aaa; font-size:9px; display:flex; align-items:center; justify-content:center; background:#fff; }
+  .mini.done { background:#ddd; }
+  .mini.now { border:2px solid #333; }  /* currently executing past action — the payoff thread starts here */
+
+  /* Programming tray */
+  .tray { flex:1; }
+  .slots { display:flex; gap:4px; margin:8px 0; }
+  .slot { width:44px; height:44px; border:2px dashed #bbb; display:flex; align-items:center; justify-content:center; font-size:16px; color:#777; background:#fff; }
+  .slot.filled { border-style:solid; }
+  .palette { display:flex; gap:6px; margin-top:8px; }
+  .pal { width:52px; height:52px; border:1px solid #999; background:#f0f0f0; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:15px; }
+  .pal small { font-size:8px; color:#888; }
+  .pal.capped { opacity:.4; }
+  .btn { display:inline-block; border:2px solid #444; padding:8px 20px; font-weight:bold; margin-top:10px; background:#fff; }
+  .timerbar { height:8px; border:1px solid #999; margin-top:8px; width:220px; }
+  .timerbar div { height:100%; width:60%; background:#bbb; }
+
+  /* Payoff thread: locked past order -> board effect */
+  .thread { position:absolute; border-top:2px dotted #444; width:180px; transform:rotate(-18deg); transform-origin:left; left:130px; top:150px; }
+  .thread::after { content:"locked in R1 → lands NOW"; font-size:9px; color:#444; position:absolute; top:-14px; left:20px; background:#fff; padding:0 3px; }
+
+  .draftrow { display:flex; gap:8px; }
+  .card { width:70px; height:96px; border:1px solid #999; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:11px; text-align:center; padding:4px; }
+  .card.used { opacity:.35; }
+</style>
+</head>
+<body>
+
+<h2>Screen 1 — Programming phase (Round 2)</h2>
+<!-- Board left = spatial context while programming. Tray bottom-right = the actual input.
+     Timeline right = your OWN locked history, because memory is the game. -->
+<div class="screen">
+  <div>
+    <div class="board">
+      <!-- row 1 -->
+      <div class="tile"></div><div class="tile">m1</div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile">m1</div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"><div class="tok p2 ghost">S1</div></div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile">m4</div>
+      <div class="tile">m2</div><div class="tile"></div><div class="tile wall-r"></div><div class="tile"><div class="tok p3">T2</div></div><div class="tile fire"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile portal">P</div><div class="tile"></div><div class="tile"></div><div class="tile">m4</div>
+      <div class="tile">m2</div><div class="tile"></div><div class="tile"><div class="tok p1 ghost">K1</div></div><div class="tile"></div><div class="tile"></div><div class="tile"><div class="tok p4">E2</div></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"><div class="tok p1">M2</div></div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile">m3</div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile">m3</div><div class="tile"></div>
+    </div>
+    <div class="note">Ghost/faded tokens = past-round characters running locked programs. Solid = this round's picks. m1–m4 = menhir start spots, P = portal.</div>
+  </div>
+
+  <div class="tray">
+    <strong style="font-size:13px;">Program: Mage (Round 2)</strong>
+    <span style="font-size:10px;border:1px solid #aaa;background:#f7f7f7;padding:2px 6px;margin-left:6px;">ⓘ Teleport — move to any adjacent space (destination chosen during playback)</span>
+    <div style="display:flex;gap:4px;margin-top:6px;">
+      <span style="font-size:9px;border:1px solid #ccc;padding:2px 5px;">Peasant: Build ✓used</span>
+      <span style="font-size:9px;border:1px solid #ccc;padding:2px 5px;">Nymph: Attraction</span>
+      <span style="font-size:9px;border:1px solid #ccc;padding:2px 5px;">General: Rally</span>
+    </div>
+    <div class="note">Your active ability is always captioned; your other characters' abilities are one glance away. Tap any opponent piece on the board to see its ability.</div>
+    <div style="display:flex;gap:6px;margin-top:6px;font-size:9px;">
+      <span style="border:1px solid #999;background:#ddd;padding:2px 6px;">YOU: programming…</span>
+      <span style="border:1px solid #999;padding:2px 6px;">P2 🔒 locked</span>
+      <span style="border:1px solid #999;padding:2px 6px;">P3 🔒 locked</span>
+      <span style="border:1px solid #999;padding:2px 6px;">P4: programming…</span>
+    </div>
+    <div class="slots">
+      <div class="slot filled">↑</div>
+      <div class="slot filled">↰</div>
+      <div class="slot filled">✦</div>
+      <div class="slot filled">↑</div>
+      <div class="slot">5</div>
+      <div class="slot">6</div>
+      <div class="slot">7</div>
+      <div class="slot">8</div>
+    </div>
+    <div class="note">Tap a palette action to fill the next slot. Drag to reorder before locking.</div>
+    <div class="palette">
+      <div class="pal">↑<small>move</small></div>
+      <div class="pal">↰<small>turn L</small></div>
+      <div class="pal">↱<small>turn R</small></div>
+      <div class="pal">✦<small>Teleport 1/2</small></div>
+      <div class="pal">⏳<small>pass</small></div>
+    </div>
+    <div class="note">Ability shows uses left when the ability-cap toggle is ON (greyed out at 0).</div>
+    <div class="timerbar"><div></div></div>
+    <div class="note">Timer arms only when a HUMAN locks in — AI lock-ins never start it. Solo play = no time pressure (toggle: off / human-triggered / always).</div>
+    <div class="btn">LOCK IN ▸</div>
+  </div>
+
+  <div class="timeline">
+    <strong style="font-size:12px;">Your timeline</strong>
+    <div class="round locked"><h4>R1 — Knight 🔒</h4>
+      <div class="mini-actions"><div class="mini done">↑</div><div class="mini done">↑</div><div class="mini">✦</div><div class="mini">↱</div><div class="mini">↑</div><div class="mini">⏳</div><div class="mini">↑</div><div class="mini">↑</div></div>
+    </div>
+    <div class="round"><h4>R2 — Mage (now)</h4>
+      <div class="mini-actions"><div class="mini">↑</div><div class="mini">↰</div><div class="mini">✦</div><div class="mini">↑</div><div class="mini"></div><div class="mini"></div><div class="mini"></div><div class="mini"></div></div>
+    </div>
+    <div class="round"><h4>R3 — ?</h4></div>
+    <div class="round"><h4>R4 — ?</h4></div>
+    <div class="note">Only YOUR history. Opponents' programs stay hidden — memory is the game.</div>
+  </div>
+</div>
+
+<h2>Screen 2 — Resolution playback (the time-travel payoff)</h2>
+<div class="screen" style="position:relative;">
+  <div>
+    <div class="board">
+      <div class="tile"></div><div class="tile">m1</div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile">m1</div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"><div class="tok p2">S1</div></div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"><div class="tok p1 ghost">K1</div></div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile portal">P</div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile"><div class="tok p1">M2</div></div><div class="tile"></div><div class="tile"></div><div class="tile"></div>
+      <div class="tile"></div><div class="tile">m3</div><div class="tile"></div><div class="tile"></div><div class="tile"></div><div class="tile">m3</div><div class="tile"></div>
+    </div>
+    <div class="thread"></div>
+    <div class="note">During playback, the currently-executing action pulses in the timeline AND a thread connects it to the board effect: "you ordered this 2 rounds ago."</div>
+  </div>
+  <div class="timeline">
+    <strong style="font-size:12px;">Playback</strong>
+    <div class="round locked"><h4>R1 — Knight</h4>
+      <div class="mini-actions"><div class="mini done">↑</div><div class="mini done">↑</div><div class="mini now">✦</div><div class="mini">↱</div><div class="mini">↑</div><div class="mini">⏳</div><div class="mini">↑</div><div class="mini">↑</div></div>
+    </div>
+    <div class="round locked"><h4>R2 — Mage</h4>
+      <div class="mini-actions"><div class="mini done">↑</div><div class="mini">↰</div><div class="mini">✦</div><div class="mini">↑</div></div>
+    </div>
+    <div class="btn" style="font-size:11px;padding:4px 10px;">⏸ pause</div> <div class="btn" style="font-size:11px;padding:4px 10px;">▸▸ speed</div>
+    <div class="note">Late-bound choice: playback pauses, "Choose Teleport destination" — highlighted adjacent tiles.</div>
+  </div>
+</div>
+
+<h2>Screen 3 — Round start: pick your character (dealt 4 of 17)</h2>
+<div class="screen">
+  <div class="draftrow">
+    <div class="card used">Peasant<br><small>Build<br>(used R1)</small></div>
+    <div class="card">Nymph<br><small>Attraction</small></div>
+    <div class="card">Mage<br><small>Teleport</small></div>
+    <div class="card">General<br><small>Rally</small></div>
+  </div>
+  <div>
+    <div class="note" style="max-width:300px;">Round 2 of 4. Pick who enters this round and which menhir spot (m2) they spawn on. Used characters stay visible but disabled.</div>
+    <div class="btn">DEPLOY ON m2 ▸</div>
+  </div>
+</div>
+
+</body>
+</html>
