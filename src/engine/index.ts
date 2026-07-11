@@ -13,3 +13,31 @@ export type {
   EffectPrimitive,
   LateBoundParam,
 } from './characters';
+export { createGame, apply, RulesError } from './game';
+export { createRng } from './rng';
+export type { Rng } from './rng';
+export {
+  SEATS,
+  directionVector,
+  menhirSpots,
+  placePortals,
+  inBounds,
+  add,
+  samePos,
+} from './board';
+export type { Seat, Pos, RelativeDirection } from './board';
+export type {
+  GameState,
+  InputEvent,
+  PendingDecision,
+  Phase,
+  PlayerKind,
+  PlayerState,
+  ProgramAction,
+  CharacterInstance,
+  TraceEvent,
+  TraceKind,
+  Scores,
+  CellEntity,
+  WallEntity,
+} from './types';
