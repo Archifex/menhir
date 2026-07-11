@@ -504,13 +504,18 @@ function executeSpecial(
       // Charge: move until encountering an object (portal is not an object).
       if (!vector) return fizzle(state, c, round, step, 'charge: no direction');
       let moved = 0;
-      while (canEnter(state, c, c.pos, add(c.pos, vector))) {
+      let guard = state.config.boardSize + 1; // a charge can never exceed the board
+      while (guard-- > 0 && canEnter(state, c, c.pos, add(c.pos, vector))) {
         const from = { ...c.pos };
-        c.pos = add(c.pos, vector);
+        const to = add(c.pos, vector);
+        c.pos = to;
         moved += 1;
-        trace(state, { round, step, kind: 'special', characterId: c.id, from, to: { ...c.pos }, detail: 'charge' });
+        trace(state, { round, step, kind: 'special', characterId: c.id, from, to: { ...to }, detail: 'charge' });
         onEnterCell(state, c, round, step);
         if (!c.alive) return; // charged into fire under one-hit-kill
+        // Charged into fire under return-to-start: the knight is back at its
+        // spawn spot — the charge is over, it does NOT restart from there.
+        if (!samePos(c.pos, to)) return;
       }
       if (moved === 0) fizzle(state, c, round, step, 'charge: immediately blocked');
       return;
