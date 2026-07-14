@@ -79,9 +79,10 @@ export interface PendingDecision {
   kind:
     | 'destination' // Mage: teleport square
     | 'target-in-line' // Sharpshooter: which character in the line
-    | 'target-adjacent' // Troll: which adjacent character to slam
+    | 'target-adjacent' // Troll: which orthogonally-adjacent character to slam
     | 'space-in-row' // Druid: which square gets the entangle
-    | 'target-in-row'; // Nymph: which character to pull
+    | 'target-in-row' // Nymph: which character to pull
+    | 'target-friendly'; // General: which friendly character to rally
   /** Legal choices, precomputed by the engine. Never empty (empty = fizzle,
    *  which the engine resolves itself without asking). */
   options: Pos[];

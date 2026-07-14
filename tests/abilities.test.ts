@@ -8,6 +8,18 @@ import type {
 } from '../src/engine';
 
 const KINDS: ['ai', 'ai', 'ai', 'ai'] = ['ai', 'ai', 'ai', 'ai'];
+// Every test below hand-verifies exact 7x7 coordinates, one-hit-kill damage
+// (checking `.alive` directly rather than a relocation), and seat-round-robin
+// ordering (several scenarios rely on "oldest character in a seat acts
+// first" — initiative-ladder doesn't guarantee that). Pin all three
+// explicitly so tests stay correct regardless of what DEFAULT_CONFIG
+// happens to default to.
+const SEVEN: GameConfig = {
+  ...DEFAULT_CONFIG,
+  boardSize: 7,
+  damageModel: 'one-hit-kill',
+  resolutionOrder: 'seat-round-robin',
+};
 
 /**
  * Program builder. Tokens: F/L/R move, SF/SL/SR directional special,
@@ -39,7 +51,7 @@ interface SeatPlan {
 
 /** Rig hands so each seat draws the characters its scenario needs. */
 function rig(assignments: Partial<Record<Seat, string[]>>): GameState {
-  const g = createGame(DEFAULT_CONFIG, 1, KINDS);
+  const g = createGame(SEVEN, 1, KINDS);
   return rigState(g, assignments);
 }
 
@@ -152,6 +164,34 @@ describe('line attacks', () => {
     ).toBe(true);
   });
 
+});
+
+describe('Knight Slash (designer 2026-07-12, replaces Charge)', () => {
+  it('deals melee damage to whatever occupies the adjacent square in the direction — no movement', () => {
+    const g = rig({ 0: ['knight'], 2: ['peasant'] });
+    // Peasant (seat 2, spawns (1,0), forward +y) marches 5 squares to (1,5)
+    // and HOLDS (passes). Knight (seat 0, spawns (1,6)) passes until step 6,
+    // then Slashes forward (-y) into (1,5) — peasant is already sitting
+    // there by then, so intra-step ordering between the two can't matter.
+    playRound(g, 1, {
+      0: { char: 'knight', spot: 0, program: prog('P', 'P', 'P', 'P', 'P', 'SF') },
+      2: { char: 'peasant', spot: 0, program: prog('F', 'F', 'F', 'F', 'F', 'P') },
+    });
+    expect(char(g, 'peasant').alive).toBe(false);
+    expect(char(g, 'knight').pos).toEqual({ x: 1, y: 6 }); // never moved
+  });
+
+  it('fizzles when nobody occupies the target square', () => {
+    const g = rig({ 0: ['knight'], 2: ['peasant'] });
+    playRound(g, 1, {
+      0: { char: 'knight', spot: 0, program: prog('SF') }, // nobody adjacent yet
+      2: { char: 'peasant', spot: 0, program: prog() },
+    });
+    expect(char(g, 'peasant').alive).toBe(true);
+    expect(
+      g.trace.some((t) => t.kind === 'fizzled' && t.characterId === char(g, 'knight').id && t.detail?.includes('slash')),
+    ).toBe(true);
+  });
 });
 
 describe('Sharpshooter Snipe', () => {
@@ -292,6 +332,21 @@ describe('displacement', () => {
     expect(char(g, 'peasant').alive).toBe(true); // no damage, per canon
   });
 
+  it('cannot target a diagonally-adjacent character (orthogonal only, designer 2026-07-12)', () => {
+    const g = rig({ 0: ['troll'], 2: ['peasant'] });
+    // Peasant ends up DIAGONALLY adjacent to the troll: troll sits at
+    // (1,6); peasant marches to (1,5) then sidesteps to (2,5) — a diagonal
+    // neighbor of (1,6), not an orthogonal one.
+    playRound(g, 1, {
+      0: { char: 'troll', spot: 0, program: prog('P', 'P', 'P', 'P', 'P', 'P', 'SL') },
+      2: { char: 'peasant', spot: 0, program: prog('F', 'F', 'F', 'F', 'F', 'L') },
+    });
+    expect(char(g, 'peasant').pos).toEqual({ x: 2, y: 5 }); // sanity: confirms diagonal placement
+    expect(
+      g.trace.some((t) => t.kind === 'fizzled' && t.characterId === char(g, 'troll').id && t.detail?.includes('Slam')),
+    ).toBe(true);
+  });
+
   it('Nymph Attraction pulls a chosen character one space closer', () => {
     const g = rig({ 0: ['nymph'], 2: ['peasant'] });
     // Peasant walks to (1,3); nymph at (1,6) attracts up column 1 at step 4:
@@ -305,17 +360,6 @@ describe('displacement', () => {
 });
 
 describe('movers', () => {
-  it('Knight Charge runs until blocked by a character', () => {
-    const g = rig({ 0: ['knight'], 2: ['peasant'] });
-    // Peasant stays home at (1,0). Knight charges up column 1 from (1,6):
-    // stops at (1,1), one short of the peasant.
-    playRound(g, 1, {
-      0: { char: 'knight', spot: 0, program: prog('SF') },
-      2: { char: 'peasant', spot: 0, program: prog() },
-    });
-    expect(char(g, 'knight').pos).toEqual({ x: 1, y: 1 });
-  });
-
   it('Golem Tireless walks through a wall that blocks everyone else', () => {
     const g = rig({ 0: ['golem'], 2: ['peasant'] });
     // Peasant at (1,0) builds a wall forward (between (1,0) and (1,1))...
@@ -356,7 +400,7 @@ describe('movers', () => {
 describe('hazards', () => {
   it('Goblin fire damages a character entering it (return-to-start model)', () => {
     const g = rigWithConfig(
-      { ...DEFAULT_CONFIG, damageModel: 'return-to-start' },
+      { ...SEVEN, damageModel: 'return-to-start' },
       { 0: ['goblin'], 2: ['peasant'] },
     );
     // Peasant marches down column 1. Goblin at (1,6) drops fire forward at
@@ -414,18 +458,94 @@ describe('hazards', () => {
   });
 });
 
-describe('General Rally', () => {
-  it('moves the closest friendly character in the chosen direction', () => {
+describe('General Rally (designer 2026-07-12: target is player-chosen, was auto-nearest)', () => {
+  it('auto-resolves with a single friendly candidate (no prompt needed)', () => {
     const g = rig({ 0: ['general', 'peasant'] });
     playRound(g, 1, {
       0: { char: 'peasant', spot: 0, program: prog('F', 'F') },
     });
-    // Round 2: general deploys at (2,6) and rallies FORWARD at step 3.
-    // Peasant (round 1) replays F,F from (1,6) → at (1,4) after step 2.
-    // Rally at step 3 pushes it forward again → (1,3).
+    // Round 2: general deploys and rallies FORWARD at step 3. Peasant is the
+    // ONLY other friendly character, so requestOrFizzle auto-resolves —
+    // exercises the same code path as a real choice, minus the prompt.
     playRound(g, 2, {
       0: { char: 'general', spot: 1, program: prog('P', 'P', 'SF') },
     });
+    expect(g.pending).toBeNull(); // never paused — single candidate
     expect(char(g, 'peasant').pos).toEqual({ x: 1, y: 3 });
+  });
+
+  it('prompts a choice among multiple friendly candidates and moves only the chosen one', () => {
+    const g = rig({ 0: ['general', 'peasant', 'monk'] });
+    playRound(g, 1, {
+      0: { char: 'peasant', spot: 0, program: prog('F', 'F') },
+    });
+    playRound(g, 2, {
+      0: { char: 'monk', spot: 1, program: prog() }, // holds at spawn
+    });
+    // Round 3: general rallies forward at step 1. Two friendly candidates —
+    // the replayed peasant (moving) and the stationary monk.
+    playRound(g, 3, {
+      0: { char: 'general', spot: 2, program: prog('SF') },
+    });
+    expect(g.pending).not.toBeNull();
+    expect(g.pending!.kind).toBe('target-friendly');
+    expect(g.pending!.options).toHaveLength(2);
+    const monkPos = { ...char(g, 'monk').pos };
+    apply(g, {
+      type: 'decision',
+      seat: 0,
+      characterId: char(g, 'general').id,
+      choice: monkPos,
+    });
+    // Monk moves 1 forward (-y); peasant is untouched by this Rally.
+    expect(char(g, 'monk').pos).toEqual({ x: monkPos.x, y: monkPos.y - 1 });
+  });
+});
+
+describe('home-row protection (9x9 layout, designer 2026-07-12)', () => {
+  const NINE: GameConfig = {
+    ...DEFAULT_CONFIG,
+    boardSize: 9,
+    damageModel: 'one-hit-kill',
+    resolutionOrder: 'seat-round-robin',
+  };
+
+  it("blocks normal movement into another seat's home row", () => {
+    const g = rigWithConfig(NINE, { 0: ['peasant'] });
+    // Seat 0 spawns (1,8); 8 forward moves would reach y=0 (seat 2's home
+    // row) but the 8th is blocked — stops at y=1.
+    playRound(g, 1, {
+      0: { char: 'peasant', spot: 0, program: prog('F', 'F', 'F', 'F', 'F', 'F', 'F', 'F') },
+    });
+    const p = char(g, 'peasant');
+    expect(p.pos).toEqual({ x: 1, y: 1 });
+    expect(g.trace.some((t) => t.kind === 'blocked' && t.characterId === p.id)).toBe(true);
+  });
+
+  it("blocks forced displacement into another seat's home row too", () => {
+    const g = rigWithConfig(NINE, { 0: ['peasant', 'general'] });
+    // Peasant settles at (1,1) — one square short of seat 2's home row.
+    playRound(g, 1, {
+      0: { char: 'peasant', spot: 0, program: prog('F', 'F', 'F', 'F', 'F', 'F', 'F') },
+    });
+    // Round 2: General rallies the (replaying) peasant forward at the LAST
+    // step — by then peasant has already settled at (1,1) this round, so
+    // pushing it one further square would enter seat 2's home row: blocked.
+    playRound(g, 2, {
+      0: { char: 'general', spot: 1, program: prog('P', 'P', 'P', 'P', 'P', 'P', 'P', 'SF') },
+    });
+    expect(char(g, 'peasant').pos).toEqual({ x: 1, y: 1 }); // unmoved by Rally
+  });
+
+  it('has no such restriction on the classic 7x7 layout', () => {
+    const g = rig({ 0: ['peasant'] }); // SEVEN (7x7) — home-row protection is 9x9-only
+    // Spot 1 (column x=2) avoids colliding with seat 2's auto-deployed
+    // character, which sits at ITS spot 0 (column x=1) — an unrelated
+    // occupancy collision would confound this test with the thing it's
+    // trying to prove doesn't happen.
+    playRound(g, 1, {
+      0: { char: 'peasant', spot: 1, program: prog('F', 'F', 'F', 'F', 'F', 'F') },
+    });
+    expect(char(g, 'peasant').pos).toEqual({ x: 2, y: 0 }); // reached the far edge unhindered
   });
 });

@@ -150,7 +150,7 @@ export function charAbility(charId: string): string {
 /** Short glyph for board tokens. */
 export function charGlyph(charId: string): string {
   const glyphs: Record<string, string> = {
-    general: '⚑', knight: '♞', sorcerer: '✦', sharpshooter: '➶',
+    general: '⚑', knight: '♞', sorcerer: '✦', sharpshooter: '🎯',
     troll: '⛰', goblin: '🔥', peasant: '⚒', elf: '➹',
     ogre: '⊙', cleric: '✚', paladin: '🛡', monk: '☯',
     mage: '◈', golem: '▣', druid: '❦', nymph: '♒',

@@ -22,7 +22,12 @@ describe('canonical roster', () => {
     const lateBound = CHARACTERS.filter((c) => c.lateBound !== 'none').map(
       (c) => c.id,
     );
-    expect(lateBound.sort()).toEqual(['druid', 'mage', 'nymph', 'sharpshooter']);
+    // general and troll added 2026-07-12: General's target is now player-
+    // chosen (was auto-nearest), and Troll's Slam target was always
+    // late-bound at runtime — its metadata just used to lie about it.
+    expect(lateBound.sort()).toEqual([
+      'druid', 'general', 'mage', 'nymph', 'sharpshooter', 'troll',
+    ]);
   });
 
   it('has a complete, unique initiative ladder 1-16 (designer-assigned 2026-07-11)', () => {
@@ -43,12 +48,14 @@ describe('canonical roster', () => {
 });
 
 describe('default config', () => {
-  it('matches the design doc defaults', () => {
+  it('matches the design doc defaults (revised 2026-07-12 after the V1.1 playtest round)', () => {
     expect(DEFAULT_CONFIG.abilityCap).toBe('limited');
     expect(DEFAULT_CONFIG.abilityCapMax).toBe(4);
-    expect(DEFAULT_CONFIG.resolutionOrder).toBe('seat-round-robin');
+    expect(DEFAULT_CONFIG.damageModel).toBe('return-to-start');
+    expect(DEFAULT_CONFIG.resolutionOrder).toBe('initiative-ladder');
+    expect(DEFAULT_CONFIG.portalLayout).toBe('three-semi-random');
     expect(DEFAULT_CONFIG.rounds).toBe(4);
     expect(DEFAULT_CONFIG.actionsPerRound).toBe(8);
-    expect(DEFAULT_CONFIG.boardSize).toBe(7);
+    expect(DEFAULT_CONFIG.boardSize).toBe(9);
   });
 });

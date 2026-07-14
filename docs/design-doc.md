@@ -20,7 +20,7 @@ The app's primary job is to be a **playtest engine** — to let the designer pla
 
 ## Game Specification (as settled this session)
 
-- **Board:** 7x7. Each player owns one side with **4 menhir spawn spots** — every home-edge square except the two corners and the center square (designer ruling OQ10, 2026-07-10: spots are exclusive, one per character, so rewind-and-replay never collides). Portal(s) in center.
+- **Board:** 7x7 (classic) or **9x9 (default as of 2026-07-12)**. Each player owns one side with exclusive menhir spawn spots — one per character, so rewind-and-replay never collides, and each character's claimed spot is exactly where return-to-start sends it. On 7x7: 4 spots, every home-edge square except the two corners AND the center (OQ10, 2026-07-10). On 9x9: **7 spots, every home-edge square except the two corners — the center IS allowed** (opposite of the 7x7 rule). 9x9 adds **home-row protection**: no character may ever move — or be forcibly displaced — into another seat's home row; portal placement is unaffected (the existing formula already yields a 7x7-sized interior pool on a 9x9 board). Portal(s) in center.
 - **Win:** most characters alive on portal(s) at end of round 4. Hard 4-round cap; drawless games are fine ("Just play again").
 - **Draft:** each player is randomly dealt 4 of the 17 characters, no repeats across players (16 of 17 in play). Each round, the player picks which remaining dealt character to deploy and which of their 2 menhir spots it spawns on.
 - **Programming:** each round, program 8 actions for the newly deployed character from: move forward, move left, move right, ability, pass. Not card-based — movement and pass freely repeatable. Programs are secret and locked once submitted.
@@ -28,11 +28,11 @@ The app's primary job is to be a **playtest engine** — to let the designer pla
 - **Past is locked — rewind-and-replay:** at every round start, all previously deployed characters return to their spawn spots and re-execute their full 8-action programs from action 1, interleaved with the new character. Each round re-simulates history with a new time-traveler inserted; past outcomes can change through interference. Some abilities late-bind parameters at execution (e.g., Mage's action #5 is forever "Teleport," but the destination square is chosen live during each replay).
 - **Timer:** arms only when a HUMAN locks in; AI lock-ins never start it. Toggle: off / human-triggered / always.
 - **Characters (16 in v1 — CANONICAL, designer 2026-07-10):**
-  - General — Rally: move the closest friendly character in the chosen direction. (Direction programmed; target deterministic — no prompt.)
-  - Knight — Charge: move straight until encountering an object. Portal is not an object; characters are.
+  - General — Rally: move a chosen friendly character in the chosen direction. (Direction programmed; **target is player-chosen at execution — revised 2026-07-12**, was auto-nearest.)
+  - Knight — Slash **(revised 2026-07-12, replaces Charge)**: melee attack — damages whatever occupies the adjacent square in the selected direction. Range 1, no movement, no late-bound choice.
   - Sorcerer — Blast: shoot ALL characters in a 3-space line in the selected direction.
   - Sharpshooter — Snipe: shoot ONE CHOSEN character in the line selected. (Direction programmed; target chosen at execution.)
-  - Troll — Slam: move an adjacent character three spaces in the selected direction. No damage; stops at board edge.
+  - Troll — Slam: move an adjacent character three spaces in the selected direction. No damage; stops at board edge. **Target restricted to orthogonal neighbors only (revised 2026-07-12) — diagonal targets are not selectable.**
   - Goblin — Immolate: create a fire object with a TWO-ACTION duration in the chosen adjacent space; characters encountering the fire are damaged.
   - Peasant — Build: construct a wall on a side of the chosen space in the selected direction.
   - Elf — Flurry of Arrows: shoot the FIRST character in the selected direction.
@@ -62,11 +62,12 @@ The app's primary job is to be a **playtest engine** — to let the designer pla
 
 | Toggle | Options | Notes |
 |---|---|---|
-| Damage model | one-hit-kill / return-to-start | Return-to-start made 3 portals fun (forced random repositioning) |
+| Damage model | one-hit-kill / **return-to-start (locked default, 2026-07-12)** | Return-to-start made 3 portals fun (forced random repositioning). Dropdown removed from setup screen — config field kept for the sim CLI. |
 | Ability cap | limited (max 4 specials of 8) / unlimited | DEFAULT: limited (designer, OQ4) — unlimited stays as a lab setting |
-| Portals | 1 center / 3 semi-random with majority control | Both fun at the table |
+| Portals | 1 center / **3 semi-random (default, 2026-07-12)** with majority control | Both fun at the table; UI toggle stays live |
 | Timer | off / human-triggered / always | AI never arms the timer; at expiry, unfilled slots become "pass" and the program locks |
-| Resolution order | seat round-robin / initiative ladder | DEFAULT: seat round-robin (the physically tested rule). Initiative ladder assigned by designer 2026-07-11, fastest→slowest: General, Monk, Sharpshooter, Mage, Sorcerer, Nymph, Knight, Elf, Paladin, Goblin, Peasant, Cleric, Druid, Troll, Ogre, Golem — first lab experiment (T6.b) |
+| Resolution order | seat round-robin / **initiative ladder (locked default, 2026-07-12)** | Initiative ladder assigned by designer 2026-07-11, fastest→slowest: General, Monk, Sharpshooter, Mage, Sorcerer, Nymph, Knight, Elf, Paladin, Goblin, Peasant, Cleric, Druid, Troll, Ogre, Golem. Dropdown removed from setup screen — config field kept for the sim CLI. |
+| Board layout | 7x7 (classic) / **9x9 with home-row protection (default, 2026-07-12)** | See Game Specification above. UI toggle stays live. |
 | Hotseat | AI seats / human seats 1-4 | Added at eng review (T1): pass-and-play with privacy hand-off screens between programming phases; ships right after AI-only solo |
 
 Backlog (post-v1): random starting terrain.
@@ -102,7 +103,7 @@ Godot from day one for maximum animation juice and store export. Rejected for v1
 
 ## Recommended Approach
 
-**Approach B.** It is the only approach where "app as playtest instrument" is structurally true rather than bolted on: the simulator and rule toggles fall out of the architecture. The engine is the one asset that survives into every future form (mobile wrapper, online play, a Riot pitch build). It also best serves the learning goal — real project structure, tests, and deployment. The deployed URL doubles as the future demo artifact.
+**Approach B.** It is the only approach where "app as playtest instrument" is structurally true rather than bolted on: the simulator and rule toggles fall out of the architecture. The engine is the one asset that survives into every future form (mobile wrapper, online play, a future licensed-IP build). It also best serves the learning goal — real project structure, tests, and deployment. The deployed URL doubles as the future demo artifact.
 
 ### UI direction (wireframe approved with tweaks, 2026-07-10)
 
@@ -170,7 +171,7 @@ Full trace in the companion test plan (`travi-unknown-eng-review-test-plan-20260
 - **Browser-level E2E with Playwright (D12):** post-validation. V1's full-game headless integration test covers the rules surface; Playwright adds automated UI regression coverage when the game is proven and the UI stabilizes.
 - **Random starting terrain:** the tested-and-fun table variant, explicitly post-v1 (from office hours).
 - **Shapeshifter reintroduction:** re-add once the primitives layer is stable and playtesting justifies it; it's a runtime ability-selector with nested late-bound parameters — the hardest case for the ability system (OQ3/outside voice #6).
-- **Riot pitch fact-check:** verify "no shipped digital board game has locked-program time-stacking" before using it in any pitch (outside voice, minor).
+- **Licensing-pitch fact-check:** verify "no shipped digital board game has locked-program time-stacking" before using it in any pitch (outside voice, minor).
 
 ## NOT in scope (considered and explicitly deferred)
 
@@ -250,7 +251,36 @@ Synthesized from this review's findings. Each task derives from a specific findi
 - You didn't pitch the game, you diagnosed it: "too much small action tax to actually be a board game" — naming your own design's fatal flaw and its exact fix (automation) is designer thinking most people can't do about their own work.
 - Your best rules came from observed play, not theory: "sometimes taking damage took you back to where you may actually want to be randomly" — you noticed return-to-start damage created emergent fun with multiple portals and kept it. That's the Observation instinct.
 - You caught the timer/dumb-AI interaction before I did: "I am concerned about the timer aspect with a dumb random move AI that may pick all of it's moves instantly." That's systems thinking — simulating the failure mode of a feature that doesn't exist yet.
-- You already know the license play: League of Legends characters on this engine as "a faster app game that seems semi-MOBA" — and Riot has literally published a board game (Mechs vs Minions) in this mechanism family. Keep that sentence for the pitch.
+- You already have a sense of the commercial angle: this engine as a faster, more accessible take on the tactics genre, positioned for a licensed-IP skin down the road — and this mechanism family already has a commercial precedent (Mechs vs Minions). Keep that framing in your back pocket.
+
+## V1.1 — First Playtest Round Findings & Revisions (2026-07-12)
+
+Travis played 10 real games (solo human vs 3 AI) and supplied exported game logs plus 11 written design notes. All logs were replayed through the actual engine (not eyeballed) for ground truth. Zero crashes, zero replay mismatches.
+
+### What the data showed
+
+- **Fizzle rates vary wildly by ability.** Computed from real play: Sorcerer Blast ~46%, Sharpshooter Snipe ~41%, **Knight Charge ~37%**, Ogre Bash ~37%, Nymph Attraction ~33%, Golem Tireless ~31%, vs. Goblin ~1%, Cleric/Paladin/Monk/Mage ~0% (reactive/always-legal). Designer's read: Sorcerer/Sharpshooter's high fizzle is acceptable (basic random-AI targeting error, not a balance problem — they're strong when they connect); **Knight's fizzle rate is the real problem** and explains the "Knight feels weak" note directly.
+- **Line-attacks (Blast/Snipe/Flurry) account for nearly all return-to-start events**; utility/reactive characters contribute little direct damage but Paladin's Martyr fires constantly and is pulling real weight as a protector — the reactive-priority system (Cleric→Monk→Paladin) is working as designed.
+- **Single-winner rate: 6/10 games (60%)**; 4/10 draws.
+- **Per-character team win-rate** (win% of decided games, small sample — this is TEAM record since 4 characters share a seat's outcome, not individual ability strength): Elf/General 67%, Monk/Paladin 50%, Peasant/Troll/Golem 33%, Sharpshooter/Druid/Goblin/Nymph 17%, Sorcerer/Mage/Cleric/Ogre/Knight 0%. Explicitly caveated to the designer as noisy/team-conflated, not evidence against Sorcerer/Sharpshooter's individual strength.
+- **Bug found via log replay, not gameplay:** the draw screen always says "nobody holds the portals" even when false — game 3's log had portals `[1,0,0,1]` (two seats tied at 1, not zero). Confirmed at `src/ui/main.ts:583`.
+- **Metadata bug found via log replay:** Troll's Slam generated 48 real decision prompts (it IS late-bound — you choose which adjacent character to throw) but `characters.ts` marks its `lateBound: 'none'`, and the type system had no `'target-adjacent'` option at all. Runtime behavior was correct; the data model lied about it.
+- Troll-slam crash from an earlier session could not be reproduced (no log was saved for it) — added as a hedge via new edge-case tests, not a confirmed fix.
+
+### Decisions (designer, 2026-07-12)
+
+1. **Knight: Charge → Slash.** Charge (move until blocked) is replaced entirely with Slash: a melee attack dealing damage (same family as the other attack abilities) to whatever occupies the adjacent square in the selected direction. No movement, no late-bound choice — range 1, direction programmed. This eliminates the "immediately blocked" fizzle by construction.
+2. **General: Rally target becomes player-chosen**, not auto-nearest. New late-bound decision (`target-friendly`): pick any friendly character on the board; it moves 1 space in the programmed direction. Sorcerer/Sharpshooter's fizzle rate is NOT a balance concern (attributed to basic-AI targeting, not ability weakness) — no change to those abilities.
+3. **Golem: unchanged.** Designer's read: Tireless has real value once Druid/Goblin/Peasant obstacles are actually on the board; these playtests likely had too few. Flagged to keep watching, no code change.
+4. **Troll: Slam target restricted to orthogonal neighbors only** (no diagonal selection).
+5. **New defaults, and two toggles retired from the UI:** return-to-start damage and the initiative ladder become the ONLY behavior — their setup-screen dropdowns are removed. The engine config fields stay (so the sim CLI can still A/B them later); **flagged as a later possible cleanup to fully delete that config path if it's never revisited** (see Deferred work). 3-portal layout becomes the default and stays a live UI toggle.
+6. **New 9x9 board layout, becomes the default (7x7 stays available as a toggle).** Home-row protection: no character may ever move into another seat's home row — **this blocks forced displacement too** (Slam, Attraction, Rally), enforced the same way as walls/edges/occupancy. Spawn spots on the 9x9 layout: every home-row square except the two corners (7 eligible cells, **center now allowed** — this is the opposite of the 7x7 rule, which still excludes the center per the original OQ10 ruling). Same exclusivity model as before: one spot per character, and that claimed spot is exactly where return-to-start sends them.
+7. **Portal placement math is unchanged** — confirmed the existing formula (excludes exactly one ring from every edge) already produces a 7x7-sized interior placement pool on a 9x9 board, which is precisely what the designer wanted ("portals should only appear in the 7x7 center"). No code change needed here.
+8. **UI fixes, all confirmed:** persistent round-number badge during resolution playback (the transient step banner moves too fast to track "what round did I die in"); Sharpshooter icon changes to a target/crosshair (🎯) to stop reading as a duplicate of Elf's arrow; two-tier tile highlighting (a distinct color for "about to confirm" vs. the general "legal option" highlight, via tap-to-preview-then-confirm so it works on phone); programming screen now shows true spawn/rewind positions (not last-round-end positions) for your character and any already-deployed opponents from earlier rounds; draw screen names the actual tied seats instead of a hardcoded message.
+
+### Test requirements for this round
+
+Fix Knight's existing Charge-based tests (ability replaced); update roster test's late-bound character list to include `general` and `troll`; new tests for orthogonal-only Slam targeting, home-row protection (both normal movement and forced displacement, in both directions — entering and being pushed in), General's new target-choice decision, Knight's Slash, and defensive Troll Slam edge cases (board edge, mid-flight collision, protected-row exclusion) as a hedge against the unreproduced crash.
 
 ## GSTACK REVIEW REPORT
 

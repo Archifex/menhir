@@ -348,7 +348,8 @@ function executeMove(
   onEnterCell(state, c, round, step);
 }
 
-/** Blocked by: off-board, occupied square, wall on the crossed edge, entangle. */
+/** Blocked by: off-board, occupied square, wall on the crossed edge, entangle,
+ *  or another seat's protected home row (9x9 layout only — see isProtectedHomeRow). */
 function canEnter(state: GameState, c: CharacterInstance, from: Pos, to: Pos): boolean {
   if (!inBounds(to, state.config.boardSize)) return false;
   if (occupantAt(state, to)) return false;
@@ -356,7 +357,31 @@ function canEnter(state: GameState, c: CharacterInstance, from: Pos, to: Pos): b
   if (state.cellEntities.some((e) => e.type === 'entangle' && samePos(e.pos, to))) {
     return false;
   }
+  if (isProtectedHomeRow(state, to, c.seat)) return false;
   return true;
+}
+
+/** True if `pos` sits on `seat`'s home edge (the row/column it spawns along). */
+function isHomeRow(pos: Pos, seat: Seat, size: number): boolean {
+  switch (seat) {
+    case 0: return pos.y === size - 1;
+    case 1: return pos.x === 0;
+    case 2: return pos.y === 0;
+    case 3: return pos.x === size - 1;
+  }
+}
+
+/**
+ * Home-row protection (9x9 layout, designer 2026-07-12): no character may
+ * ever move — or be forcibly displaced — into another seat's home row. Only
+ * active on the 9x9 board; the classic 7x7 layout has no such rule. Applies
+ * uniformly to normal movement and forced displacement because both funnel
+ * through canEnter(); Golem's Tireless and Mage's Teleport bypass canEnter()
+ * entirely and check this separately.
+ */
+function isProtectedHomeRow(state: GameState, pos: Pos, moverSeat: Seat): boolean {
+  if (state.config.boardSize === 7) return false;
+  return SEATS.some((seat) => seat !== moverSeat && isHomeRow(pos, seat, state.config.boardSize));
 }
 
 function wallBetween(state: GameState, from: Pos, to: Pos): boolean {
@@ -409,7 +434,7 @@ function executeSpecial(
   switch (def.id) {
     case 'mage': {
       const options = adjacentSquares(state, c.pos).filter(
-        (p) => !occupantAt(state, p),
+        (p) => !occupantAt(state, p) && !isProtectedHomeRow(state, p, c.seat),
       );
       if (!requestOrFizzle(state, c, round, step, 'destination', options, null, 'Choose a Teleport destination')) return;
       return;
@@ -440,10 +465,11 @@ function executeSpecial(
       return;
     }
     case 'troll': {
-      // Slam: an adjacent character thrown 3 spaces (late-bound target when
-      // more than one candidate; auto when exactly one).
+      // Slam: an orthogonally-adjacent character thrown 3 spaces (designer
+      // 2026-07-12: diagonal targets are not selectable). Late-bound when
+      // more than one candidate; auto when exactly one.
       if (!vector) return fizzle(state, c, round, step, 'slam: no direction');
-      const adj = adjacentSquares(state, c.pos)
+      const adj = orthogonalNeighbors(state, c.pos)
         .map((p) => occupantAt(state, p))
         .filter((t): t is CharacterInstance => !!t)
         .map((t) => t.pos);
@@ -510,32 +536,29 @@ function executeSpecial(
       return;
     }
     case 'knight': {
-      // Charge: move until encountering an object (portal is not an object).
-      if (!vector) return fizzle(state, c, round, step, 'charge: no direction');
-      let moved = 0;
-      let guard = state.config.boardSize + 1; // a charge can never exceed the board
-      while (guard-- > 0 && canEnter(state, c, c.pos, add(c.pos, vector))) {
-        const from = { ...c.pos };
-        const to = add(c.pos, vector);
-        c.pos = to;
-        moved += 1;
-        trace(state, { round, step, kind: 'special', characterId: c.id, from, to: { ...to }, detail: 'charge' });
-        onEnterCell(state, c, round, step);
-        if (!c.alive) return; // charged into fire under one-hit-kill
-        // Charged into fire under return-to-start: the knight is back at its
-        // spawn spot — the charge is over, it does NOT restart from there.
-        if (!samePos(c.pos, to)) return;
-      }
-      if (moved === 0) fizzle(state, c, round, step, 'charge: immediately blocked');
+      // Slash (designer 2026-07-12, replaces Charge): melee damage to
+      // whatever occupies the adjacent square in the selected direction.
+      // Range 1, no movement — Charge's frequent "immediately blocked"
+      // fizzle (measured ~37% in real playtests) is gone by construction.
+      if (!vector) return fizzle(state, c, round, step, 'slash: no direction');
+      const target = occupantAt(state, add(c.pos, vector));
+      if (!target) return fizzle(state, c, round, step, 'slash: nobody there');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: 'slash' });
+      resolveAttack(state, c, target, { type: 'damage' }, round, step, 0);
       return;
     }
     case 'golem': {
       // Tireless: one move ignoring obstacles (walls, entangle, fire damage).
-      // Characters and the board edge still block (they are not "obstacles").
+      // Characters, the board edge, and protected home rows still block —
+      // none of those are "terrain, walls, or fire" per the canonical text.
       if (!vector) return fizzle(state, c, round, step, 'tireless: no direction');
       const to = add(c.pos, vector);
-      if (!inBounds(to, state.config.boardSize) || occupantAt(state, to)) {
-        return fizzle(state, c, round, step, 'tireless: blocked by character or edge');
+      if (
+        !inBounds(to, state.config.boardSize) ||
+        occupantAt(state, to) ||
+        isProtectedHomeRow(state, to, c.seat)
+      ) {
+        return fizzle(state, c, round, step, 'tireless: blocked by character, edge, or protected row');
       }
       const from = { ...c.pos };
       c.pos = to;
@@ -543,20 +566,13 @@ function executeSpecial(
       return; // deliberately NO onEnterCell: Golem ignores fire
     }
     case 'general': {
-      // Rally: the CLOSEST friendly character moves 1 in the direction.
+      // Rally (designer 2026-07-12: target is player-chosen, was auto-nearest).
+      // Direction stays programmed; WHICH friendly character moves is late-bound.
       if (!vector) return fizzle(state, c, round, step, 'rally: no direction');
-      const friends = state.characters.filter(
-        (x) => x.alive && x.seat === c.seat && x.id !== c.id && x.deployedRound <= round,
-      );
-      if (friends.length === 0) return fizzle(state, c, round, step, 'rally: no friendly characters');
-      friends.sort(
-        (a, b) =>
-          manhattan(a.pos, c.pos) - manhattan(b.pos, c.pos) ||
-          a.deployedRound - b.deployedRound,
-      );
-      const target = friends[0]!;
-      trace(state, { round, step, kind: 'special', characterId: c.id, detail: `rally ${target.id}` });
-      forcedMove(state, target, vector, 1, round, step);
+      const friends = state.characters
+        .filter((x) => x.alive && x.seat === c.seat && x.id !== c.id && x.deployedRound <= round)
+        .map((x) => x.pos);
+      requestOrFizzle(state, c, round, step, 'target-friendly', friends, vector, 'Choose who to Rally');
       return;
     }
     case 'cleric':
@@ -626,6 +642,13 @@ function adjacentSquares(state: GameState, pos: Pos): Pos[] {
   return out;
 }
 
+/** The 4 orthogonal (non-diagonal) neighbors. Troll's Slam target pool
+ *  (designer 2026-07-12) — diagonal targets are not selectable. */
+function orthogonalNeighbors(state: GameState, pos: Pos): Pos[] {
+  const deltas = [{ x: 0, y: -1 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 1, y: 0 }];
+  return deltas.map((d) => add(pos, d)).filter((p) => inBounds(p, state.config.boardSize));
+}
+
 /** Cells along a line from origin (exclusive) until the wall/edge stops it. */
 function lineCells(state: GameState, origin: Pos, vector: Pos): Pos[] {
   const out: Pos[] = [];
@@ -651,10 +674,6 @@ function lineCharacters(
     .slice(0, range === Infinity ? undefined : range)
     .map((p) => occupantAt(state, p))
     .filter((t): t is CharacterInstance => !!t);
-}
-
-function manhattan(a: Pos, b: Pos): number {
-  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 }
 
 function isArmed(state: GameState, c: CharacterInstance): boolean {
@@ -852,6 +871,17 @@ function resolvePendingChoice(
       resolveAttack(
         state, c, target,
         { type: 'displace', vector: { x: -v.x, y: -v.y }, distance: 1 },
+        round, step, 0,
+      );
+      return;
+    }
+    case 'target-friendly': {
+      const target = occupantAt(state, choice);
+      if (!target || !pending.vector) return fizzle(state, c, round, step, 'rally: target vanished');
+      trace(state, { round, step, kind: 'special', characterId: c.id, detail: `rally ${target.id}` });
+      resolveAttack(
+        state, c, target,
+        { type: 'displace', vector: pending.vector, distance: 1 },
         round, step, 0,
       );
       return;

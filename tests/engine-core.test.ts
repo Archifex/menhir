@@ -14,6 +14,10 @@ import type {
 } from '../src/engine';
 
 const KINDS: ['ai', 'ai', 'ai', 'ai'] = ['ai', 'ai', 'ai', 'ai'];
+// Several tests below hand-verify exact board coordinates for the classic
+// 7x7 layout; pin them to it explicitly so they stay correct regardless of
+// what DEFAULT_CONFIG.boardSize happens to default to.
+const SEVEN = { ...DEFAULT_CONFIG, boardSize: 7 };
 
 function passProgram(): ProgramAction[] {
   return Array.from({ length: 8 }, () => ({ kind: 'pass' as const }));
@@ -115,7 +119,7 @@ describe('phase flow', () => {
 
 describe('movement', () => {
   it('moves forward, away from the home edge', () => {
-    const g = createGame(DEFAULT_CONFIG, 3, KINDS);
+    const g = createGame(SEVEN, 3, KINDS);
     deployAll(g, 1);
     apply(g, { type: 'lock', seat: 0, round: 1, actions: movesForward(2) });
     apply(g, { type: 'lock', seat: 1, round: 1, actions: passProgram() });
@@ -128,7 +132,7 @@ describe('movement', () => {
   });
 
   it('is blocked by an occupied square (action spent, nothing moves)', () => {
-    const g = createGame(DEFAULT_CONFIG, 3, KINDS);
+    const g = createGame(SEVEN, 3, KINDS);
     deployAll(g, 1);
     // Seat 0 spawns at (1,6) and marches up column x=1. Seat 2's character
     // sits on its spawn spot (1,0) all game, so the march stops at y=1:
@@ -181,13 +185,26 @@ describe('rewind-and-replay (full re-simulation)', () => {
     ).toThrow(/spawn spot already used/);
   });
 
-  it('each seat has 4 spawn spots: home edge minus corners and center', () => {
+  it('each seat has 4 spawn spots on 7x7: home edge minus corners and center', () => {
     const spots = menhirSpots(0, 7);
     expect(spots).toEqual([
       { x: 1, y: 6 },
       { x: 2, y: 6 },
       { x: 4, y: 6 },
       { x: 5, y: 6 },
+    ]);
+  });
+
+  it('each seat has 7 spawn spots on 9x9: home edge minus corners, center included', () => {
+    const spots = menhirSpots(0, 9);
+    expect(spots).toEqual([
+      { x: 1, y: 8 },
+      { x: 2, y: 8 },
+      { x: 3, y: 8 },
+      { x: 4, y: 8 }, // the center — allowed on 9x9, unlike 7x7
+      { x: 5, y: 8 },
+      { x: 6, y: 8 },
+      { x: 7, y: 8 },
     ]);
   });
 });
@@ -243,7 +260,9 @@ describe('resolution order toggle', () => {
   it('seat-round-robin (default): lower seat acts first regardless of character speed', () => {
     // Golem (initiative 16, slowest) in seat 0; General (initiative 1,
     // fastest) in seat 3. Under seat order, seat 0 still goes first.
-    const g = createGame(DEFAULT_CONFIG, 3, KINDS);
+    // (seat-round-robin is no longer DEFAULT_CONFIG's default as of the
+    // 2026-07-12 revision, so it must be requested explicitly here.)
+    const g = createGame({ ...SEVEN, resolutionOrder: 'seat-round-robin' }, 3, KINDS);
     g.players[0]!.hand = ['golem', ...g.players[0]!.hand.slice(1)];
     g.players[3]!.hand = ['general', ...g.players[3]!.hand.slice(1)];
     apply(g, { type: 'deploy', seat: 0, round: 1, charId: 'golem', spawnSpotIndex: 0 });
@@ -261,7 +280,7 @@ describe('resolution order toggle', () => {
   });
 
   it('initiative-ladder: faster character acts first regardless of seat', () => {
-    const config = { ...DEFAULT_CONFIG, resolutionOrder: 'initiative-ladder' as const };
+    const config = { ...SEVEN, resolutionOrder: 'initiative-ladder' as const };
     const g = createGame(config, 3, KINDS);
     g.players[0]!.hand = ['golem', ...g.players[0]!.hand.slice(1)];
     g.players[3]!.hand = ['general', ...g.players[3]!.hand.slice(1)];

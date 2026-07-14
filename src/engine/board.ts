@@ -63,16 +63,27 @@ export function inBounds(p: Pos, size: number): boolean {
 }
 
 /**
- * Each seat's FOUR menhir spawn spots sit on its home edge — every square
- * except the two corners and the center (designer ruling OQ10, 2026-07-10:
- * one spot per character, so rewinds never collide). On a 7-wide edge that
- * is offsets 1, 2, 4, 5.
+ * Each seat's menhir spawn spots sit on its home edge — one per character,
+ * exclusive, so rewind-and-replay never collides and each character's
+ * claimed spot is exactly where return-to-start sends it (OQ10, 2026-07-10).
+ *
+ * Classic 7x7: every home-edge square EXCEPT the two corners AND the center
+ * — 4 spots (offsets 1, 2, 4, 5).
+ *
+ * 9x9 protected-home-row layout (designer, 2026-07-12): every home-edge
+ * square except the two corners — the CENTER IS ALLOWED (opposite of the
+ * 7x7 rule) — 7 spots (offsets 1-7). This layout also blocks any non-owner
+ * character from entering the row at all (see game.ts isProtectedHomeRow),
+ * so the wider spawn pool doesn't collide with an old exclusion designed
+ * for a board with no such protection.
  */
 export function menhirSpots(seat: Seat, size: number): Pos[] {
-  const mid = Math.floor(size / 2);
   const offsets: number[] = [];
-  for (let i = 1; i < size - 1; i++) {
-    if (i !== mid) offsets.push(i);
+  if (size === 7) {
+    const mid = Math.floor(size / 2);
+    for (let i = 1; i < size - 1; i++) if (i !== mid) offsets.push(i);
+  } else {
+    for (let i = 1; i < size - 1; i++) offsets.push(i);
   }
   switch (seat) {
     case 0:
@@ -88,9 +99,12 @@ export function menhirSpots(seat: Seat, size: number): Pos[] {
 
 /**
  * Portal placement. Single-center: the middle cell. Three-semi-random: three
- * seeded cells from the interior 5x5, pairwise at least Chebyshev distance 2
- * apart so they don't clump (provisional "semi-random" reading — a lab knob
- * to refine with the designer).
+ * seeded cells from the interior (excluding exactly one ring from each edge:
+ * a 5x5 pool on the 7x7 board, a 7x7 pool on the 9x9 board — designer
+ * confirmed 2026-07-12 this is exactly the "portals stay in the 7x7 center"
+ * behavior wanted for the bigger board, unchanged), pairwise at least
+ * Chebyshev distance 2 apart so they don't clump (provisional "semi-random"
+ * reading — a lab knob to refine with the designer).
  */
 export function placePortals(
   layout: 'single-center' | 'three-semi-random',

@@ -17,13 +17,15 @@ export type EffectPrimitive =
   | 'forced-move' // displace another character
   | 'spawn-entity' // create wall / fire / entangle on the board
   | 'protect-redirect' // reactive: Cleric / Paladin / Monk
-  | 'self-move' // mover specials: Knight, Mage, Golem
+  | 'self-move' // mover specials: Mage, Golem
   | 'stun'; // Ogre
 
 export type LateBoundParam =
   | 'none' // fully deterministic once direction is known
   | 'destination' // Mage: any adjacent square
   | 'target-in-line' // Sharpshooter: which character in the line
+  | 'target-adjacent' // Troll: which orthogonally-adjacent character to slam
+  | 'target-friendly' // General: which friendly character to rally
   | 'space-in-row' // Druid: which square in the row
   | 'target-in-row'; // Nymph: which character in the row
 
@@ -50,19 +52,19 @@ export const CHARACTERS: readonly CharacterDef[] = [
     id: 'general',
     name: 'General',
     abilityName: 'Rally',
-    effect: 'Move the closest friendly character in the chosen direction.',
+    effect: 'Move a chosen friendly character in the chosen direction.',
     primitive: 'forced-move',
     direction: 'programmed',
-    lateBound: 'none',
+    lateBound: 'target-friendly',
     initiative: 1,
   },
   {
     id: 'knight',
     name: 'Knight',
-    abilityName: 'Charge',
+    abilityName: 'Slash',
     effect:
-      'Move straight until encountering an object. The portal does not count as an object; characters do.',
-    primitive: 'self-move',
+      'Melee attack: damage whatever occupies the adjacent square in the selected direction.',
+    primitive: 'line-attack',
     direction: 'programmed',
     lateBound: 'none',
     initiative: 7,
@@ -92,10 +94,10 @@ export const CHARACTERS: readonly CharacterDef[] = [
     name: 'Troll',
     abilityName: 'Slam',
     effect:
-      'Move an adjacent character three spaces in the selected direction. No damage; stops at the board edge.',
+      'Move an orthogonally-adjacent character three spaces in the selected direction (diagonal targets are not selectable). No damage; stops at the board edge.',
     primitive: 'forced-move',
     direction: 'programmed',
-    lateBound: 'none',
+    lateBound: 'target-adjacent',
     initiative: 14,
   },
   {

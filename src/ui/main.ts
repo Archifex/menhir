@@ -60,9 +60,18 @@ function actionGlyph(a: ProgramAction): string {
 interface BoardOpts {
   options?: Pos[];
   onOption?: (p: Pos) => void;
+  /** The tile currently tapped but not yet confirmed — a distinct highlight
+   *  from the general "legal option" one, so you can see what you're about
+   *  to commit to before you do (tap-to-preview, works on phone). */
+  selected?: Pos;
   actingCharId?: string;
   hitCharId?: string;
   spotSeat?: Seat; // show this seat's free spawn spots
+  /** Draw tokens at TRUE spawn/rewind positions for every character deployed
+   *  by this round (instead of vb's animated last-known positions) — used
+   *  by deploy/programming screens so you can see where everyone will
+   *  actually start this round's replay, not where they ended up last time. */
+  spawnPreviewRound?: number;
 }
 
 function renderBoard(opts: BoardOpts = {}): HTMLElement {
@@ -103,12 +112,32 @@ function renderBoard(opts: BoardOpts = {}): HTMLElement {
       cls += wallsAt(x, y);
       const isOption = opts.options?.some((o) => o.x === x && o.y === y);
       if (isOption) cls += ' option';
+      if (opts.selected && opts.selected.x === x && opts.selected.y === y) cls += ' selected';
       const tile = el(`<div class="${cls}" data-x="${x}" data-y="${y}"></div>`);
       if (isOption && opts.onOption) {
         tile.addEventListener('click', () => opts.onOption!(p));
       }
       board.appendChild(tile);
     }
+  }
+  if (opts.spawnPreviewRound !== undefined) {
+    // Deploy/programming screens: show TRUE spawn/rewind positions for
+    // everyone already deployed this round — not last round's animated
+    // end-of-round positions, which is all `vb` knows before resolution runs.
+    for (const inst of state.characters) {
+      if (inst.deployedRound > opts.spawnPreviewRound) continue;
+      const spot = menhirSpots(inst.seat, size)[inst.spawnSpotIndex];
+      if (!spot) continue;
+      const tile = board.querySelector(`[data-x="${spot.x}"][data-y="${spot.y}"]`);
+      if (!tile) continue;
+      const cls = `token seat${inst.seat}`;
+      const tok = el(`<div class="${cls}" title="${charName(inst.charId)} — ${charAbility(inst.charId)}">${charGlyph(inst.charId)}</div>`);
+      tok.addEventListener('click', () =>
+        toast(`<strong>${charName(inst.charId)}</strong> (${SEAT_NAMES[inst.seat]}) — ${charAbility(inst.charId)}`, 4000),
+      );
+      tile.appendChild(tok);
+    }
+    return board;
   }
   for (const c of vb!.chars.values()) {
     if (!c.alive || !c.revealed) continue;
@@ -176,25 +205,28 @@ function setupScreen(): void {
     grid.appendChild(sel);
     return sel;
   };
-  const damage = mk('Damage', [['one-hit-kill', 'One-hit kill'], ['return-to-start', 'Return to start']]);
   const cap = mk('Ability cap', [['limited', 'Limited (max 4 of 8)'], ['unlimited', 'Unlimited']]);
-  const portals = mk('Portals', [['single-center', '1 (center)'], ['three-semi-random', '3 (semi-random)']]);
+  const portals = mk('Portals', [['three-semi-random', '3 (semi-random)'], ['single-center', '1 (center)']]);
   const timer = mk('Timer', [['human-triggered', 'Arms on human lock-in'], ['off', 'Off'], ['always', 'Always']]);
-  const order = mk('Resolution order', [
-    ['seat-round-robin', 'Seat order (tested)'],
-    ['initiative-ladder', 'Initiative ladder (General fastest → Golem slowest)'],
+  const board = mk('Board', [
+    ['9', '9x9 — protected home rows'],
+    ['7', '7x7 — classic'],
   ]);
+  // Damage model and resolution order are no longer player-facing choices
+  // (designer decision, 2026-07-12): return-to-start and the initiative
+  // ladder are now the only behavior. DEFAULT_CONFIG still carries both
+  // fields — see TODOS.md "Consider fully removing damageModel/
+  // resolutionOrder" — so the sim CLI can still A/B them later.
 
   panel.appendChild(grid);
   const start = el('<button class="primary">Start game ▸</button>');
   start.addEventListener('click', () => {
     const config: GameConfig = {
       ...DEFAULT_CONFIG,
-      damageModel: damage.value as GameConfig['damageModel'],
       abilityCap: cap.value as GameConfig['abilityCap'],
       portalLayout: portals.value as GameConfig['portalLayout'],
       timerMode: timer.value as GameConfig['timerMode'],
-      resolutionOrder: order.value as GameConfig['resolutionOrder'],
+      boardSize: Number(board.value),
     };
     const kinds = seatSelects.map((s) => s.value as PlayerKind) as [PlayerKind, PlayerKind, PlayerKind, PlayerKind];
     if (!kinds.includes('human')) {
@@ -286,6 +318,11 @@ function deployScreen(seat: Seat, round: number): void {
       renderBoard({
         spotSeat: seat,
         options: selChar ? freeSpots.map(({ p }) => p) : [],
+        selected: selSpot !== null ? spots[selSpot] : undefined,
+        // Round - 1: show who's ALREADY deployed (this round's own deploy
+        // hasn't happened yet on this screen), so opponents from earlier
+        // rounds are visible while you pick your spot.
+        spawnPreviewRound: round - 1,
         onOption: (p) => {
           selSpot = freeSpots.find(({ p: q }) => q.x === p.x && q.y === p.y)!.i;
           render();
@@ -364,7 +401,9 @@ function programScreen(seat: Seat, round: number): void {
     app.innerHTML = '';
     app.appendChild(el(`<h1>MENHIR — Round ${round}: program your ${charName(instance.charId)}</h1>`));
     const layout = el('<div class="layout"></div>');
-    layout.appendChild(el('<div></div>')).appendChild(renderBoard());
+    layout.appendChild(el('<div></div>')).appendChild(
+      renderBoard({ spawnPreviewRound: round }), // your char + earlier-round opponents' spawns
+    );
 
     const panel = el('<div class="panel" style="flex:1;min-width:340px"></div>');
     panel.appendChild(
@@ -495,6 +534,7 @@ function playbackScreen(): Promise<void> {
     lastGatedSeat = null; // shared screen — anyone's next private turn re-gates
     paused = false;
     const container = el('<div></div>');
+    const roundBadge = el('<div class="round-badge">Round 1</div>');
     const banner = el('<div class="pb-banner">▶ Resolution…</div>');
     const boardWrap = el('<div></div>');
     const controls = el('<div class="pb-controls"></div>');
@@ -514,6 +554,7 @@ function playbackScreen(): Promise<void> {
     app.appendChild(el('<h1>MENHIR — resolution</h1>'));
     container.append(banner, controls, boardWrap);
     app.appendChild(container);
+    document.body.appendChild(roundBadge);
 
     const drawBoard = (opts = {}): void => {
       boardWrap.innerHTML = '';
@@ -528,10 +569,12 @@ function playbackScreen(): Promise<void> {
       }
       const next = vb!.step();
       if (!next) {
+        roundBadge.remove();
         resolve();
         return;
       }
       const { event, pace } = next;
+      roundBadge.textContent = `Round ${event.round} of ${ctl!.state.config.rounds}`;
       const diverged = pace === 'slow' && event.round > 1;
       banner.textContent = bannerText(event, diverged);
       banner.className = `pb-banner${diverged ? ' divergence' : ''}`;
@@ -550,26 +593,56 @@ function decisionScreen(): void {
   lastGatedSeat = null; // shared screen (decisions resolve live, in the open)
   const pending = ctl!.state.pending!;
   const c = ctl!.state.characters.find((x) => x.id === pending.characterId)!;
-  app.innerHTML = '';
-  app.appendChild(el('<h1>MENHIR — your move echoes through time</h1>'));
-  app.appendChild(
-    el(`<div class="pb-banner divergence">⚡ ${charName(c.charId)} (${SEAT_NAMES[pending.seat]}): ${pending.prompt} — tap a highlighted square</div>`),
-  );
-  const wrap = el('<div></div>');
-  wrap.appendChild(
-    renderBoard({
-      actingCharId: pending.characterId,
-      options: pending.options,
-      onOption: (p) => {
-        ctl!.decide(p);
-        tick();
-      },
-    }),
-  );
-  app.appendChild(wrap);
+  let selected: Pos | null = null;
+
+  const render = (): void => {
+    app.innerHTML = '';
+    app.appendChild(el('<h1>MENHIR — your move echoes through time</h1>'));
+    app.appendChild(
+      el(`<div class="pb-banner divergence">⚡ ${charName(c.charId)} (${SEAT_NAMES[pending.seat]}): ${pending.prompt} — tap a highlighted square, then confirm</div>`),
+    );
+    const wrap = el('<div></div>');
+    wrap.appendChild(
+      renderBoard({
+        actingCharId: pending.characterId,
+        options: pending.options,
+        selected: selected ?? undefined,
+        onOption: (p) => {
+          selected = p;
+          render();
+        },
+      }),
+    );
+    app.appendChild(wrap);
+    const btn = el('<button class="primary">Confirm ▸</button>') as HTMLButtonElement;
+    btn.disabled = selected === null;
+    btn.addEventListener('click', () => {
+      ctl!.decide(selected!);
+      tick();
+    });
+    app.appendChild(btn);
+  };
+  render();
 }
 
 // ------------------------------------------------------------- scoring ----
+
+/** Names the actual tied seats instead of a blanket "nobody holds the
+ *  portals" — that line was only ever true when every seat had zero. */
+function drawMessage(portalsBySeat: number[]): string {
+  const max = Math.max(...portalsBySeat);
+  if (max === 0) return 'Draw — nobody holds the portals. Play again!';
+  const tied = portalsBySeat
+    .map((n, i) => ({ n, i }))
+    .filter((x) => x.n === max)
+    .map((x) => SEAT_NAMES[x.i]);
+  const names =
+    tied.length === 2
+      ? `${tied[0]} and ${tied[1]}`
+      : `${tied.slice(0, -1).join(', ')}, and ${tied[tied.length - 1]}`;
+  const noun = max === 1 ? 'portal' : 'portals';
+  return `Draw — ${names} tie${tied.length === 1 ? 's' : ''} with ${max} ${noun} each. Play again!`;
+}
 
 function scoringScreen(): void {
   lastGatedSeat = null; // shared screen; also resets for the next "Play again"
@@ -580,7 +653,7 @@ function scoringScreen(): void {
   const panel = el('<div class="panel" style="max-width:560px"></div>');
   panel.appendChild(
     el(scores.draw
-      ? '<h2>Draw — nobody holds the portals. Play again!</h2>'
+      ? `<h2>${drawMessage(scores.portalsBySeat)}</h2>`
       : `<h2>🏆 ${SEAT_NAMES[scores.winners[0]!]} wins!</h2>`),
   );
   panel.appendChild(
