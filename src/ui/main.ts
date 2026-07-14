@@ -78,6 +78,7 @@ function renderBoard(opts: BoardOpts = {}): HTMLElement {
   const state = ctl!.state;
   const size = state.config.boardSize;
   const board = el('<div class="board"></div>');
+  board.style.setProperty('--board-size', String(size));
   const wallsAt = (x: number, y: number): string => {
     let cls = '';
     for (const w of vb!.walls) {
