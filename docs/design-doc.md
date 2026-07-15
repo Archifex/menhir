@@ -282,6 +282,32 @@ Travis played 10 real games (solo human vs 3 AI) and supplied exported game logs
 
 Fix Knight's existing Charge-based tests (ability replaced); update roster test's late-bound character list to include `general` and `troll`; new tests for orthogonal-only Slam targeting, home-row protection (both normal movement and forced displacement, in both directions — entering and being pushed in), General's new target-choice decision, Knight's Slash, and defensive Troll Slam edge cases (board edge, mid-flight collision, protected-row exclusion) as a hedge against the unreproduced crash.
 
+## V1.2 — Second Playtest Round Findings & Revisions (2026-07-14)
+
+Travis played 10 more real games (still solo human vs 3 AI, now on engine 0.2.0 — 9 of the 10 on the new 9x9 board) and supplied exported game logs plus 7 written design notes. All logs were replayed through the actual engine for ground truth, same as the V1.1 round.
+
+### What the data showed
+
+- **Golem is durable but strategically inert — this reverses the V1.1 "unchanged, keep watching" read.** Golem took the 2nd-most hits of any character (13, behind only Ogre's 16) and survived every one (0 kills, as expected under return-to-start), but finished with 0 portals in 9 of 10 games, 1 portal in the other, and never won. The V1.1 bet was that Tireless would pay off once Druid/Goblin/Peasant obstacles were in play — but the whole 16-roster is dealt every game, so all three were in every one of these 10 games too, and Golem still didn't convert survivability into board control. Tireless is pure mobility with no attack or displacement, so it can't contest a portal someone else is standing on.
+- **The "AI needs to be better" instinct is backed by hard numbers.** The human seat won 9 of 10 games; the three AI seats combined won 1.
+- **Portal placement was closer to home rows than the "centered" feel intended.** On the 9x9 board, 16 of 30 portals (53%) across these 9 games landed just one square off a home row — the V1.1 "excludes exactly one ring from each edge" formula gives a 7-wide interior pool on a 9x9 board, not the 5-wide pool the designer actually wanted. The 7x7 board's pool has always been a true 5x5 by construction (its formula naturally excludes one ring on a smaller board), so this is the V1.1 formula's stated intent failing to hold on the bigger board, not a new ask.
+- **Resolution length is stable at ~362 trace events/game (343–381 range)** — the "ticks too fast" complaint is purely an animation-speed issue, not more steps to sit through.
+- **Home-row protection was never exercised** in any of the 10 games — no evidence either way yet.
+
+### Decisions (designer, 2026-07-14)
+
+1. **Golem: Tireless revised to push characters, not just terrain.** Now ignores terrain, walls, fire, AND characters — anyone in the way gets pushed one square further along the same line of travel. All-or-nothing: if that push would land them off-board, through a wall, into entangle, into another seat's protected home row, or on top of a second character, the whole action fizzles instead of partially resolving (Golem doesn't move either). This directly answers "should Golem be stronger?" — durability now has an offensive use (dislodging a portal-holder).
+2. **Character draft: new `draftMode` toggle, `random-deal` (default, unchanged) or `snake-draft`.** Pick order is the designer's exact sequence — seats 1,2,3,4,4,3,2,1,1,2,3,4,4,3,2,1 (two back-and-forth cycles, not the textbook alternating-round snake) — 16 picks total from the full 16-character pool, 4 per seat. Draft picks are public (everyone sees every pick as it happens, no privacy gate, unlike deploy/programming). AI seats always draft random-from-remaining regardless of AI tier — smarter drafting is explicitly deferred to a later AI tier.
+3. **New AI tier: "Seeker" (first cut) alongside the existing "Beginner" (random-legal-move) AI**, selectable per game. Full spec discussed (round-1 rush to closest portal, evaluate contested portals, characters 2/3 dislodge-or-take-next, character 4 protect/disrupt) is deliberately NOT built yet — designer agreed to ship a scoped first cut and iterate: Seeker's spawn-spot choice minimizes distance to the nearest portal, and its movement program greedily walks toward that portal every step (specials keep the same random cadence/cap as Beginner). No contest/dislodge/protect logic yet; that's the next tier. (One implementation bug caught and fixed before shipping: a naive one-step "strictly closer" lookahead stalls into all-passes whenever the horizontal and vertical distance to target are exactly tied, since Chebyshev distance only drops once the dominant axis moves — fixed by always attacking whichever axis is currently ≥ the other.)
+4. **Portal pool: new `portalPool` toggle, `tight` (default) or `wide`.** `tight` is always a literal center 5x5 regardless of board size (margin = floor((size-5)/2)); `wide` is the V1.1 formula (excludes exactly one ring from each edge), kept for the sim CLI to A/B. The two are identical on the 7x7 board (both already margin 1) — this only visibly changes 9x9+.
+5. **Step counter, not round counter, during resolution and late-bound decisions.** The V1.1 persistent round badge becomes "Round X · Step Y of 8" and now also shows during Mage/General/etc. decision prompts (which previously had no badge at all) — both were explicitly called out as needed so a player can say "step 6 or 7 is when I need the Paladin."
+6. **Resolution pacing slowed a notch**: instant 350→500ms, fast 100→150ms, slow 700→900ms (before the speed multiplier). Game length in trace-events is unchanged (see data above) — this is purely about giving each step more visual read time.
+7. **9x9 board confirmed as the right default** — no action needed, just noted.
+
+### Test requirements for this round
+
+New tests for: Golem's push-and-fizzle-on-double-block behavior; portalPool tight vs wide on both board sizes; the full snake-draft phase (pick order, wrong-seat/wrong-character rejection, hand-out invariants, transition back to deploy); Seeker AI's spawn-spot and movement heuristics, including a regression test for the tied-axis stall bug found live in the browser before it shipped.
+
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |

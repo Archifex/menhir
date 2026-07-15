@@ -42,6 +42,14 @@ import type {
 
 export class RulesError extends Error {}
 
+/** Snake-draft pick order (designer, 2026-07-14): "1,2,3,4,4,3,2,1,1,2,3,4,
+ *  4,3,2,1" mapped to seat indices — two back-and-forth cycles, NOT the
+ *  textbook alternating-direction snake. 16 picks = 4 characters/seat. */
+export const SNAKE_DRAFT_ORDER: readonly Seat[] = [
+  0, 1, 2, 3, 3, 2, 1, 0,
+  0, 1, 2, 3, 3, 2, 1, 0,
+];
+
 const charDef = (charId: string): CharacterDef => {
   const def = CHARACTERS.find((c) => c.id === charId);
   if (!def) throw new RulesError(`unknown character: ${charId}`);
@@ -59,12 +67,14 @@ export function createGame(
     config.portalLayout === 'single-center' ? 'single-center' : 'three-semi-random',
     config.boardSize,
     rng,
+    config.portalPool,
   );
   const ids = rng.shuffle(CHARACTERS.map((c) => c.id));
+  const drafting = config.draftMode === 'snake-draft';
   const players = SEATS.map((seat) => ({
     seat,
     kind: playerKinds[seat],
-    hand: ids.slice(seat * 4, seat * 4 + 4),
+    hand: drafting ? [] : ids.slice(seat * 4, seat * 4 + 4),
     used: [],
     lockedRound: 0,
   }));
@@ -73,11 +83,12 @@ export function createGame(
     config,
     seed,
     players,
+    draftPool: drafting ? ids : [],
     portals,
     characters: [],
     cellEntities: [],
     walls: [],
-    phase: { name: 'deploy', round: 1 },
+    phase: drafting ? { name: 'draft', pickIndex: 0 } : { name: 'deploy', round: 1 },
     pending: null,
     armedThisStep: [],
     log: [],
@@ -92,6 +103,9 @@ export function apply(state: GameState, event: InputEvent): GameState {
     throw new RulesError('a decision is pending; no other event may advance the game');
   }
   switch (event.type) {
+    case 'draft':
+      applyDraft(state, event);
+      break;
     case 'deploy':
       applyDeploy(state, event);
       break;
@@ -104,6 +118,31 @@ export function apply(state: GameState, event: InputEvent): GameState {
   }
   state.log.push(event);
   return state;
+}
+
+// ---------------------------------------------------------------- draft ----
+
+function applyDraft(
+  state: GameState,
+  event: Extract<InputEvent, { type: 'draft' }>,
+): void {
+  const phase = state.phase;
+  if (phase.name !== 'draft') throw new RulesError(`cannot draft during ${phase.name}`);
+  const expectedSeat = SNAKE_DRAFT_ORDER[phase.pickIndex];
+  if (expectedSeat === undefined) throw new RulesError('draft already complete');
+  if (event.seat !== expectedSeat) throw new RulesError("not this seat's pick");
+  if (!state.draftPool.includes(event.charId)) {
+    throw new RulesError('character not available in the draft pool');
+  }
+  const player = state.players[event.seat]!;
+  player.hand.push(event.charId);
+  state.draftPool = state.draftPool.filter((id) => id !== event.charId);
+
+  const nextIndex = phase.pickIndex + 1;
+  state.phase =
+    nextIndex >= SNAKE_DRAFT_ORDER.length
+      ? { name: 'deploy', round: 1 }
+      : { name: 'draft', pickIndex: nextIndex };
 }
 
 // ---------------------------------------------------------------- deploy ----
@@ -548,22 +587,39 @@ function executeSpecial(
       return;
     }
     case 'golem': {
-      // Tireless: one move ignoring obstacles (walls, entangle, fire damage).
-      // Characters, the board edge, and protected home rows still block —
-      // none of those are "terrain, walls, or fire" per the canonical text.
+      // Tireless (revised, designer 2026-07-14): ignores terrain, walls, and
+      // fire as before, and now ignores characters too — a character in the
+      // way gets pushed one square further along the same line of travel.
+      // All-or-nothing: if that push would land them off-board, through a
+      // wall, into entangle, into another seat's protected home row, or on
+      // top of a SECOND character, the whole action fizzles instead of
+      // partially resolving (Golem doesn't move either).
       if (!vector) return fizzle(state, c, round, step, 'tireless: no direction');
       const to = add(c.pos, vector);
-      if (
-        !inBounds(to, state.config.boardSize) ||
-        occupantAt(state, to) ||
-        isProtectedHomeRow(state, to, c.seat)
-      ) {
-        return fizzle(state, c, round, step, 'tireless: blocked by character, edge, or protected row');
+      if (!inBounds(to, state.config.boardSize) || isProtectedHomeRow(state, to, c.seat)) {
+        return fizzle(state, c, round, step, 'tireless: blocked by edge or protected row');
+      }
+      const occupant = occupantAt(state, to);
+      if (occupant) {
+        const pushTo = add(to, vector);
+        if (
+          !inBounds(pushTo, state.config.boardSize) ||
+          occupantAt(state, pushTo) ||
+          wallBetween(state, to, pushTo) ||
+          state.cellEntities.some((e) => e.type === 'entangle' && samePos(e.pos, pushTo)) ||
+          isProtectedHomeRow(state, pushTo, occupant.seat)
+        ) {
+          return fizzle(state, c, round, step, 'tireless: push destination blocked');
+        }
+        const pushFrom = { ...occupant.pos };
+        occupant.pos = pushTo;
+        trace(state, { round, step, kind: 'moved', characterId: occupant.id, from: pushFrom, to: pushTo, detail: 'pushed by tireless' });
+        onEnterCell(state, occupant, round, step);
       }
       const from = { ...c.pos };
       c.pos = to;
-      trace(state, { round, step, kind: 'special', characterId: c.id, from, to, detail: 'tireless (ignores obstacles)' });
-      return; // deliberately NO onEnterCell: Golem ignores fire
+      trace(state, { round, step, kind: 'special', characterId: c.id, from, to, detail: 'tireless (ignores obstacles and characters)' });
+      return; // deliberately NO onEnterCell for Golem itself: ignores fire
     }
     case 'general': {
       // Rally (designer 2026-07-12: target is player-chosen, was auto-nearest).

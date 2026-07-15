@@ -395,6 +395,40 @@ describe('movers', () => {
     expect(char(g, 'knight').pos).toEqual({ x: 1, y: 1 });
     expect(g.trace.some((t) => t.kind === 'blocked' && t.characterId === char(g, 'knight').id)).toBe(true);
   });
+
+  it('Golem Tireless (revised 2026-07-14) pushes a character one space further along the line', () => {
+    const g = rig({ 0: ['golem'], 1: ['peasant'] });
+    // Golem walks F x5 from (1,6) to (1,1), then SR (push right) at step 6.
+    // Peasant walks F x2 from (0,1) to (2,1) — directly to golem's right
+    // once golem arrives at (1,1) — then holds.
+    playRound(g, 1, {
+      0: { char: 'golem', spot: 0, program: prog('F', 'F', 'F', 'F', 'F', 'SR') },
+      1: { char: 'peasant', spot: 0, program: prog('F', 'F') },
+    });
+    expect(char(g, 'golem').pos).toEqual({ x: 2, y: 1 });
+    expect(char(g, 'peasant').pos).toEqual({ x: 3, y: 1 });
+    expect(
+      g.trace.some((t) => t.kind === 'moved' && t.characterId === char(g, 'peasant').id && t.detail === 'pushed by tireless'),
+    ).toBe(true);
+  });
+
+  it('Golem Tireless fizzles entirely if the push would land on a second character', () => {
+    const g = rig({ 0: ['golem'], 1: ['peasant'], 3: ['elf'] });
+    // Same setup as the push test, but Elf pre-occupies the push destination
+    // (3,1): Golem's SR must fizzle instead of partially resolving — neither
+    // Golem nor Peasant moves.
+    playRound(g, 1, {
+      0: { char: 'golem', spot: 0, program: prog('F', 'F', 'F', 'F', 'F', 'SR') },
+      1: { char: 'peasant', spot: 0, program: prog('F', 'F') },
+      3: { char: 'elf', spot: 0, program: prog('F', 'F', 'F') },
+    });
+    expect(char(g, 'golem').pos).toEqual({ x: 1, y: 1 });
+    expect(char(g, 'peasant').pos).toEqual({ x: 2, y: 1 });
+    expect(char(g, 'elf').pos).toEqual({ x: 3, y: 1 });
+    expect(
+      g.trace.some((t) => t.kind === 'fizzled' && t.characterId === char(g, 'golem').id && t.detail === 'tireless: push destination blocked'),
+    ).toBe(true);
+  });
 });
 
 describe('hazards', () => {

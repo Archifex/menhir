@@ -14,7 +14,7 @@ import type {
   TraceEvent,
 } from '../engine';
 import { GameController } from './controller';
-import type { UiTask } from './controller';
+import type { AiTier, UiTask } from './controller';
 import { VisualBoard, charAbility, charGlyph, charName } from './visualBoard';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
@@ -47,6 +47,30 @@ function toast(msg: string, ms = 2600): void {
   const t = el(`<div class="toast">${msg}</div>`);
   document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);
+}
+
+// ---------------------------------------------------------- round badge ----
+//
+// Persistent step counter (designer, 2026-07-14: "It needs to be a step
+// counter not a round counter... I need to know that it is step 6 or 7").
+// Shared across playbackScreen AND decisionScreen (which previously had no
+// badge at all — late-bound choices like Mage/General gave no sense of
+// which step you were resolving) so it survives the hand-off between them.
+// Every other screen already shows its own round heading and hides this.
+
+let roundBadgeEl: HTMLElement | null = null;
+
+function showRoundBadge(round: number, step: number, actionsPerRound: number): void {
+  if (!roundBadgeEl) {
+    roundBadgeEl = el('<div class="round-badge"></div>');
+    document.body.appendChild(roundBadgeEl);
+  }
+  roundBadgeEl.textContent = `Round ${round} · Step ${step} of ${actionsPerRound}`;
+}
+
+function hideRoundBadge(): void {
+  roundBadgeEl?.remove();
+  roundBadgeEl = null;
 }
 
 function actionGlyph(a: ProgramAction): string {
@@ -182,6 +206,7 @@ function renderTimeline(seat: Seat, currentRound: number): HTMLElement {
 // --------------------------------------------------------------- setup ----
 
 function setupScreen(): void {
+  hideRoundBadge();
   app.innerHTML = '';
   app.appendChild(el('<h1>MENHIR</h1>'));
   const panel = el('<div class="panel" style="max-width:520px"></div>');
@@ -213,6 +238,14 @@ function setupScreen(): void {
     ['9', '9x9 — protected home rows'],
     ['7', '7x7 — classic'],
   ]);
+  const draft = mk('Character draft', [
+    ['random-deal', 'Random deal'],
+    ['snake-draft', 'Snake draft (1,2,3,4,4,3,2,1 ×2)'],
+  ]);
+  const aiTier = mk('AI difficulty', [
+    ['beginner', 'Beginner — random legal moves'],
+    ['seeker', 'Seeker — heads for the nearest portal'],
+  ]);
   // Damage model and resolution order are no longer player-facing choices
   // (designer decision, 2026-07-12): return-to-start and the initiative
   // ladder are now the only behavior. DEFAULT_CONFIG still carries both
@@ -228,13 +261,14 @@ function setupScreen(): void {
       portalLayout: portals.value as GameConfig['portalLayout'],
       timerMode: timer.value as GameConfig['timerMode'],
       boardSize: Number(board.value),
+      draftMode: draft.value as GameConfig['draftMode'],
     };
     const kinds = seatSelects.map((s) => s.value as PlayerKind) as [PlayerKind, PlayerKind, PlayerKind, PlayerKind];
     if (!kinds.includes('human')) {
       toast('At least one seat must be human — this is your playtest, after all.');
       return;
     }
-    ctl = new GameController(config, Math.floor(Math.random() * 2 ** 31), kinds);
+    ctl = new GameController(config, Math.floor(Math.random() * 2 ** 31), kinds, aiTier.value as AiTier);
     vb = new VisualBoard(ctl.state);
     lastGatedSeat = null;
     if (import.meta.env.DEV) (window as unknown as { __menhir: unknown }).__menhir = { ctl, vb };
@@ -264,6 +298,9 @@ async function tick(): Promise<void> {
     return tick();
   }
   switch (task.type) {
+    case 'draft':
+      draftScreen(task.seat);
+      return;
     case 'deploy':
       await privacyGate(task.seat);
       deployScreen(task.seat, task.round);
@@ -297,9 +334,50 @@ function privacyGate(seat: Seat): Promise<void> {
   });
 }
 
+// --------------------------------------------------------------- draft ----
+//
+// Snake draft (designer, 2026-07-14): an alternate deal mode. Picks are
+// public — everyone sees every pick as it happens — so no privacy gate,
+// unlike deploy/programming which stay secret between seats.
+
+function draftScreen(seat: Seat): void {
+  hideRoundBadge();
+  const state = ctl!.state;
+  const phase = state.phase;
+  if (phase.name !== 'draft') return;
+  const pickIndex = phase.pickIndex;
+
+  app.innerHTML = '';
+  app.appendChild(el(`<h1>MENHIR — draft (pick ${pickIndex + 1} of 16)</h1>`));
+  const panel = el('<div class="panel" style="max-width:720px"></div>');
+  panel.appendChild(el(`<h2>${SEAT_NAMES[seat]}'s pick</h2>`));
+
+  const rosterWrap = el('<div class="roster-strip"></div>');
+  for (const s of [0, 1, 2, 3] as Seat[]) {
+    const names = state.players[s]!.hand.map((id) => charName(id)).join(', ') || '—';
+    rosterWrap.appendChild(el(`<span class="roster-chip">${SEAT_NAMES[s]}: ${names}</span>`));
+  }
+  panel.appendChild(rosterWrap);
+
+  const cards = el('<div class="hand-cards"></div>');
+  for (const id of state.draftPool) {
+    const card = el(
+      `<div class="card"><div class="glyph">${charGlyph(id)}</div><div class="nm">${charName(id)}</div><div class="ab">${charAbility(id)}</div></div>`,
+    );
+    card.addEventListener('click', () => {
+      ctl!.draft(seat, id);
+      tick();
+    });
+    cards.appendChild(card);
+  }
+  panel.appendChild(cards);
+  app.appendChild(panel);
+}
+
 // -------------------------------------------------------------- deploy ----
 
 function deployScreen(seat: Seat, round: number): void {
+  hideRoundBadge();
   const state = ctl!.state;
   const player = state.players[seat]!;
   let selChar: string | null = null;
@@ -370,6 +448,7 @@ function deployScreen(seat: Seat, round: number): void {
 // ------------------------------------------------------------- program ----
 
 function programScreen(seat: Seat, round: number): void {
+  hideRoundBadge();
   const state = ctl!.state;
   const config = state.config;
   const instance = state.characters.find((c) => c.seat === seat && c.deployedRound === round)!;
@@ -535,7 +614,6 @@ function playbackScreen(): Promise<void> {
     lastGatedSeat = null; // shared screen — anyone's next private turn re-gates
     paused = false;
     const container = el('<div></div>');
-    const roundBadge = el('<div class="round-badge">Round 1</div>');
     const banner = el('<div class="pb-banner">▶ Resolution…</div>');
     const boardWrap = el('<div></div>');
     const controls = el('<div class="pb-controls"></div>');
@@ -555,7 +633,6 @@ function playbackScreen(): Promise<void> {
     app.appendChild(el('<h1>MENHIR — resolution</h1>'));
     container.append(banner, controls, boardWrap);
     app.appendChild(container);
-    document.body.appendChild(roundBadge);
 
     const drawBoard = (opts = {}): void => {
       boardWrap.innerHTML = '';
@@ -570,12 +647,13 @@ function playbackScreen(): Promise<void> {
       }
       const next = vb!.step();
       if (!next) {
-        roundBadge.remove();
+        // Leave the badge showing the last round/step — a decision screen
+        // may follow immediately and should inherit it, not go blank.
         resolve();
         return;
       }
       const { event, pace } = next;
-      roundBadge.textContent = `Round ${event.round} of ${ctl!.state.config.rounds}`;
+      showRoundBadge(event.round, event.step, ctl!.state.config.actionsPerRound);
       const diverged = pace === 'slow' && event.round > 1;
       banner.textContent = bannerText(event, diverged);
       banner.className = `pb-banner${diverged ? ' divergence' : ''}`;
@@ -583,7 +661,10 @@ function playbackScreen(): Promise<void> {
         actingCharId: event.characterId,
         hitCharId: event.kind === 'killed' || event.kind === 'returned-to-start' ? event.characterId : undefined,
       });
-      const ms = pace === 'instant' ? 350 : pace === 'fast' ? 100 : 700;
+      // Slowed a notch (designer, 2026-07-14: "I think it ticks too fast...
+      // I just watch the board and try to interpret why a character got
+      // killed and when").
+      const ms = pace === 'instant' ? 500 : pace === 'fast' ? 150 : 900;
       window.setTimeout(stepOnce, ms / speed);
     };
     stepOnce();
@@ -592,8 +673,14 @@ function playbackScreen(): Promise<void> {
 
 function decisionScreen(): void {
   lastGatedSeat = null; // shared screen (decisions resolve live, in the open)
-  const pending = ctl!.state.pending!;
-  const c = ctl!.state.characters.find((x) => x.id === pending.characterId)!;
+  const state = ctl!.state;
+  const pending = state.pending!;
+  const c = state.characters.find((x) => x.id === pending.characterId)!;
+  // Late-bound choices (Mage/General/etc.) pause mid-resolution — show which
+  // step this is, same as playbackScreen (designer, 2026-07-14).
+  if (state.phase.name === 'resolution') {
+    showRoundBadge(state.phase.round, state.phase.step, state.config.actionsPerRound);
+  }
   let selected: Pos | null = null;
 
   const render = (): void => {
@@ -647,6 +734,7 @@ function drawMessage(portalsBySeat: number[]): string {
 
 function scoringScreen(): void {
   lastGatedSeat = null; // shared screen; also resets for the next "Play again"
+  hideRoundBadge();
   const state = ctl!.state;
   const scores = state.scores!;
   app.innerHTML = '';

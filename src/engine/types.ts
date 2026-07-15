@@ -69,6 +69,7 @@ export interface WallEntity {
 }
 
 export type InputEvent =
+  | { type: 'draft'; seat: Seat; charId: string }
   | { type: 'deploy'; seat: Seat; round: number; charId: string; spawnSpotIndex: number }
   | { type: 'lock'; seat: Seat; round: number; actions: ProgramAction[] }
   | { type: 'decision'; seat: Seat; characterId: string; choice: Pos };
@@ -93,6 +94,7 @@ export interface PendingDecision {
 }
 
 export type Phase =
+  | { name: 'draft'; pickIndex: number }
   | { name: 'deploy'; round: number }
   | { name: 'programming'; round: number }
   | { name: 'resolution'; round: number; step: number }
@@ -129,7 +131,10 @@ export interface TraceEvent {
 export interface PlayerState {
   seat: Seat;
   kind: PlayerKind;
-  /** Dealt character ids (4, secret from other seats in UI terms). */
+  /** Character ids this seat holds. Under 'random-deal' these are dealt (4,
+   *  secret from other seats in UI terms) before play starts. Under
+   *  'snake-draft' this fills in one at a time as draft events resolve
+   *  (public — everyone sees every pick as it happens). */
   hand: string[];
   /** Character ids already deployed in earlier rounds. */
   used: string[];
@@ -147,6 +152,9 @@ export interface GameState {
   config: GameConfig;
   seed: number;
   players: PlayerState[];
+  /** Character ids not yet drafted ('snake-draft' mode only — empty and
+   *  unused under 'random-deal', which fills all hands upfront). */
+  draftPool: string[];
   portals: Pos[];
   characters: CharacterInstance[];
   cellEntities: CellEntity[];

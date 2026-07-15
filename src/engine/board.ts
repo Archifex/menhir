@@ -99,24 +99,32 @@ export function menhirSpots(seat: Seat, size: number): Pos[] {
 
 /**
  * Portal placement. Single-center: the middle cell. Three-semi-random: three
- * seeded cells from the interior (excluding exactly one ring from each edge:
- * a 5x5 pool on the 7x7 board, a 7x7 pool on the 9x9 board — designer
- * confirmed 2026-07-12 this is exactly the "portals stay in the 7x7 center"
- * behavior wanted for the bigger board, unchanged), pairwise at least
- * Chebyshev distance 2 apart so they don't clump (provisional "semi-random"
- * reading — a lab knob to refine with the designer).
+ * seeded cells from the interior, pairwise at least Chebyshev distance 2
+ * apart so they don't clump (provisional "semi-random" reading — a lab knob
+ * to refine with the designer).
+ *
+ * The interior pool's margin from each edge depends on `pool` (designer,
+ * 2026-07-14, after playtest data showed the 9x9 board's original "one ring
+ * excluded" pool put 53% of portals just one square off a home row):
+ *   'tight' — always a literal 5x5 center, regardless of board size.
+ *   'wide'  — excludes exactly one ring (5x5 on 7x7, 7x7 on 9x9) — the
+ *             original 2026-07-12 formula, kept for the sim CLI to A/B.
+ * On the 7x7 board both settle to the same margin (1), so 'tight' vs 'wide'
+ * only visibly differs on 9x9+.
  */
 export function placePortals(
   layout: 'single-center' | 'three-semi-random',
   size: number,
   rng: Rng,
+  pool: 'tight' | 'wide' = 'wide',
 ): Pos[] {
   const mid = Math.floor(size / 2);
   if (layout === 'single-center') return [{ x: mid, y: mid }];
 
+  const margin = pool === 'tight' ? Math.floor((size - 5) / 2) : 1;
   const candidates: Pos[] = [];
-  for (let x = 1; x < size - 1; x++) {
-    for (let y = 1; y < size - 1; y++) {
+  for (let x = margin; x < size - margin; x++) {
+    for (let y = margin; y < size - margin; y++) {
       candidates.push({ x, y });
     }
   }

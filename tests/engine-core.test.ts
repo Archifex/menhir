@@ -82,6 +82,41 @@ describe('setup', () => {
       }
     }
   });
+
+  it('portalPool "tight" keeps every 9x9 portal within a literal center 5x5 (designer, 2026-07-14)', () => {
+    for (let seed = 0; seed < 30; seed++) {
+      const g = createGame(
+        { ...DEFAULT_CONFIG, boardSize: 9, portalPool: 'tight' },
+        seed,
+        KINDS,
+      );
+      for (const p of g.portals) {
+        expect(p.x).toBeGreaterThanOrEqual(2);
+        expect(p.x).toBeLessThanOrEqual(6);
+        expect(p.y).toBeGreaterThanOrEqual(2);
+        expect(p.y).toBeLessThanOrEqual(6);
+      }
+    }
+  });
+
+  it('portalPool "wide" (legacy) can place a 9x9 portal outside the center 5x5', () => {
+    let sawWide = false;
+    for (let seed = 0; seed < 30; seed++) {
+      const g = createGame(
+        { ...DEFAULT_CONFIG, boardSize: 9, portalPool: 'wide' },
+        seed,
+        KINDS,
+      );
+      if (g.portals.some((p) => p.x < 2 || p.x > 6 || p.y < 2 || p.y > 6)) sawWide = true;
+    }
+    expect(sawWide).toBe(true);
+  });
+
+  it('portalPool has no effect on the 7x7 board (already a literal 5x5 pool)', () => {
+    const tight = createGame({ ...DEFAULT_CONFIG, boardSize: 7, portalPool: 'tight' }, 3, KINDS);
+    const wide = createGame({ ...DEFAULT_CONFIG, boardSize: 7, portalPool: 'wide' }, 3, KINDS);
+    expect(tight.portals).toEqual(wide.portals);
+  });
 });
 
 describe('phase flow', () => {

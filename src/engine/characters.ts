@@ -191,7 +191,9 @@ export const CHARACTERS: readonly CharacterDef[] = [
     name: 'Golem',
     abilityName: 'Tireless',
     effect:
-      'A move that ignores obstacles, including terrain, walls, and fire.',
+      'A move that ignores obstacles, including terrain, walls, and fire — ' +
+      'and pushes any character in the way one space further along the same ' +
+      'line. Fizzles if that would push them into a second character.',
     primitive: 'self-move',
     direction: 'programmed',
     lateBound: 'none',

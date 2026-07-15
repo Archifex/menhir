@@ -4,6 +4,8 @@ export type {
   DamageModel,
   AbilityCap,
   PortalLayout,
+  PortalPool,
+  DraftMode,
   TimerMode,
   ResolutionOrder,
 } from './config';
@@ -13,7 +15,7 @@ export type {
   EffectPrimitive,
   LateBoundParam,
 } from './characters';
-export { createGame, apply, RulesError } from './game';
+export { createGame, apply, RulesError, SNAKE_DRAFT_ORDER } from './game';
 export { exportGameLog, replayGameLog, VersionMismatchError } from './export';
 export type { GameLog } from './export';
 export { createRng } from './rng';

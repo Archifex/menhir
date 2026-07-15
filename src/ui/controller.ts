@@ -7,6 +7,7 @@
  */
 
 import {
+  SNAKE_DRAFT_ORDER,
   apply,
   createGame,
   createRng,
@@ -23,9 +24,13 @@ import type {
   Seat,
 } from '../engine';
 import type { GameLog } from '../engine/export';
-import { randomDecision, randomDeploy, randomProgram } from '../sim/randomAi';
+import { randomDecision, randomDeploy, randomDraftPick, randomProgram } from '../sim/randomAi';
+import { seekerDeploy, seekerProgram } from '../sim/seekerAi';
+
+export type AiTier = 'beginner' | 'seeker';
 
 export type UiTask =
+  | { type: 'draft'; seat: Seat; pickIndex: number }
   | { type: 'deploy'; seat: Seat; round: number }
   | { type: 'program'; seat: Seat; round: number }
   | { type: 'decision'; pending: PendingDecision }
@@ -35,9 +40,16 @@ export class GameController {
   readonly state: GameState;
   readonly kinds: [PlayerKind, PlayerKind, PlayerKind, PlayerKind];
   private aiRng: Rng;
+  private aiTier: AiTier;
 
-  constructor(config: GameConfig, seed: number, kinds: [PlayerKind, PlayerKind, PlayerKind, PlayerKind]) {
+  constructor(
+    config: GameConfig,
+    seed: number,
+    kinds: [PlayerKind, PlayerKind, PlayerKind, PlayerKind],
+    aiTier: AiTier = 'beginner',
+  ) {
     this.kinds = kinds;
+    this.aiTier = aiTier;
     this.aiRng = createRng(seed ^ 0x5eed);
     this.state = createGame(config, seed, kinds);
     this.runAi();
@@ -55,6 +67,10 @@ export class GameController {
       // runAi answered all AI pendings; a remaining one is human.
       return { type: 'decision', pending: s.pending };
     }
+    if (s.phase.name === 'draft') {
+      const seat = SNAKE_DRAFT_ORDER[s.phase.pickIndex]!;
+      if (this.isHuman(seat)) return { type: 'draft', seat, pickIndex: s.phase.pickIndex };
+    }
     if (s.phase.name === 'deploy') {
       const round = s.phase.round;
       for (const seat of [0, 1, 2, 3] as Seat[]) {
@@ -71,6 +87,11 @@ export class GameController {
       }
     }
     return { type: 'finished' };
+  }
+
+  draft(seat: Seat, charId: string): void {
+    apply(this.state, { type: 'draft', seat, charId });
+    this.runAi();
   }
 
   deploy(seat: Seat, round: number, charId: string, spawnSpotIndex: number): void {
@@ -114,6 +135,14 @@ export class GameController {
         apply(s, randomDecision(s, this.aiRng));
         continue;
       }
+      if (s.phase.name === 'draft') {
+        const seat = SNAKE_DRAFT_ORDER[s.phase.pickIndex]!;
+        if (this.isHuman(seat)) return;
+        // Draft picks stay random-from-remaining regardless of AI tier
+        // (designer, 2026-07-14) — smarter drafting is a later tier.
+        apply(s, { type: 'draft', seat, charId: randomDraftPick(s, this.aiRng) });
+        continue;
+      }
       if (s.phase.name === 'deploy') {
         const round = s.phase.round;
         const seat = ([0, 1, 2, 3] as Seat[]).find(
@@ -122,7 +151,9 @@ export class GameController {
             !s.characters.some((c) => c.seat === x && c.deployedRound === round),
         );
         if (seat === undefined) return;
-        const d = randomDeploy(s, seat, round, this.aiRng);
+        const d = this.aiTier === 'seeker'
+          ? seekerDeploy(s, seat, round, this.aiRng)
+          : randomDeploy(s, seat, round, this.aiRng);
         apply(s, { type: 'deploy', seat, round, ...d });
         continue;
       }
@@ -135,7 +166,10 @@ export class GameController {
         const instance = s.characters.find(
           (c) => c.seat === seat && c.deployedRound === round,
         )!;
-        apply(s, { type: 'lock', seat, round, actions: randomProgram(s, instance.charId, this.aiRng) });
+        const actions = this.aiTier === 'seeker'
+          ? seekerProgram(s, instance.charId, seat, instance.spawnSpotIndex, this.aiRng)
+          : randomProgram(s, instance.charId, this.aiRng);
+        apply(s, { type: 'lock', seat, round, actions });
         continue;
       }
       return; // resolution (pending handled above) or finished

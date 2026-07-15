@@ -16,6 +16,12 @@ import type {
 
 const DIRS: RelativeDirection[] = ['forward', 'left', 'right'];
 
+/** Draft picks stay random-from-remaining regardless of AI tier (designer,
+ *  2026-07-14) — smarter drafting is a later tier's concern, not this one's. */
+export function randomDraftPick(state: GameState, rng: Rng): string {
+  return state.draftPool[rng.int(state.draftPool.length)]!;
+}
+
 export function randomDeploy(
   state: GameState,
   seat: Seat,

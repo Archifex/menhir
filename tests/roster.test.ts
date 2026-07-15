@@ -48,12 +48,14 @@ describe('canonical roster', () => {
 });
 
 describe('default config', () => {
-  it('matches the design doc defaults (revised 2026-07-12 after the V1.1 playtest round)', () => {
+  it('matches the design doc defaults (revised 2026-07-14 after the V1.2 playtest round)', () => {
     expect(DEFAULT_CONFIG.abilityCap).toBe('limited');
     expect(DEFAULT_CONFIG.abilityCapMax).toBe(4);
     expect(DEFAULT_CONFIG.damageModel).toBe('return-to-start');
     expect(DEFAULT_CONFIG.resolutionOrder).toBe('initiative-ladder');
     expect(DEFAULT_CONFIG.portalLayout).toBe('three-semi-random');
+    expect(DEFAULT_CONFIG.portalPool).toBe('tight');
+    expect(DEFAULT_CONFIG.draftMode).toBe('random-deal');
     expect(DEFAULT_CONFIG.rounds).toBe(4);
     expect(DEFAULT_CONFIG.actionsPerRound).toBe(8);
     expect(DEFAULT_CONFIG.boardSize).toBe(9);
